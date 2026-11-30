@@ -351,7 +351,8 @@ phase and execute its phase doc toward its exit criteria.
 No phase doc, no interview. STATUS.md is already below and the charter's state is above: do not \
 read them, config.json or grants.json again unless the task changes them. Read each source file \
 once, the parts you need. Record the change in one call: \
-`mandatum handoff "<what changed; how it was verified>"`.
+`mandatum handoff "<what changed; how it was verified>"`. The handoff does not replace the \
+journal: a measurement or finding made on the way still gets its entry (rule 5).
 4. Gates (FREEZE, SPEND, PUBLIC, RIGHTS, CONTACT, DESTRUCTIVE, OWNER) belong to the owner. OWNER \
 covers the approved charter, config.json and grants.json: only the owner changes them. A hook asks \
 the owner when it recognises a command or a file write that reaches a gate. It does not see \

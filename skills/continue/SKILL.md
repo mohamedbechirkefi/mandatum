@@ -23,7 +23,9 @@ anything. Your job each session is to leave that property intact.
    record their words in the ledger first, then unpark what it unblocks.
 4. **Fast path.** If what is asked is small (under about half an hour, no gate, no new
    claim), do it and verify it. No phase doc. One line in the handoff, written with
-   `mandatum handoff "<what changed; how it was verified>"`. The status file is already
+   `mandatum handoff "<what changed; how it was verified>"`. A measurement or finding made
+   on the way still gets its journal entry; the handoff does not replace it. The status
+   file is already
    in the brief: do not read it, the charter, `config.json` or `grants.json` again unless
    the task changes them.
 5. **Execute.** Work the phase doc's tasks in order with `/mandatum:build`. Aim at the

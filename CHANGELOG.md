@@ -20,6 +20,8 @@ round trips.
   overwriting the append-only logs (decisions, handoffs, incidents), still do. Reading a
   control file (`cat .mandatum/config.json`) beside other commands no longer reaches
   OWNER; writing it from a script still does.
+- Removing a folder the same command created with `mktemp` (`d=$(mktemp -d); ...;
+  rm -r "$d"`) no longer asks.
 
 ## 0.1.1 (2026-11-30)
 

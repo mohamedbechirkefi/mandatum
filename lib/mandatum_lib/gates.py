@@ -952,9 +952,16 @@ def _full(path, here):
     return os.path.normpath(os.path.join(here, os.path.expanduser(path)))
 
 
+_TEMP_VARS = set()   # variables the command being classified set from mktemp
+
+
 def _safe_delete_target(path, names, here, root):
     """A tree that `rm -r` may remove without asking: a dependency or cache directory by
-    name, or anything under the system temp directory that is not the project itself."""
+    name, anything under the system temp directory that is not the project itself, or a
+    variable the same command set from `mktemp` (`d=$(mktemp -d); ...; rm -r "$d"`)."""
+    m = re.match(r"^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/?$", path)
+    if m and m.group(1) in _TEMP_VARS:
+        return True
     p = path.rstrip("/")
     if os.path.basename(p) in names:
         return True
@@ -1629,6 +1636,9 @@ def classify_command(command, root, cfg, cwd=None, _depth=0):
                         "hook has. Write long content with the file tools, then run a short "
                         "command" % len(command))]
     found = []
+    if _depth == 0:
+        _TEMP_VARS.clear()
+        _TEMP_VARS.update(re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)=[\"']?\$\(\s*mktemp\b", command))
     parts = _split(command)
     segs = [seg for _, seg in parts]
     norm = [normalise(s) for s in segs]

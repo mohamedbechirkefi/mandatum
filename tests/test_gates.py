@@ -937,6 +937,11 @@ tofu plan""".split("\n"))
                             "cat > .mandatum/journal/2026-11-30-x.md <<'EOF'\n# x\nEOF",
                             "cat notes.md > .mandatum/STATUS.md"])
 
+    def test_a_folder_the_command_made_with_mktemp_may_be_removed(self):
+        self.assert_passes(['d=$(mktemp -d); printf x > "$d/a.md"; rm -r "$d"',
+                            'T="$(mktemp -d)" && rm -rf "${T}"'])
+        self.assert_stops(['rm -r "$d"', 'd=$(pwd); rm -rf "$d"'])
+
     def test_reading_a_control_file_beside_other_commands_is_not_an_alarm(self):
         self.assert_passes([
             "sed -n 1,140p tests/x.py; cat tools/c.py; cat .mandatum/CHARTER.md .mandatum/config.json",
