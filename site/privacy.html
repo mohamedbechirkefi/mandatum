@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F4EFE6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#12100E" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="logo-small.svg" type="image/svg+xml">
+<link rel="icon" href="icon.png" type="image/png" sizes="512x512">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..900,0..100,0..1;1,9..144,300..900,0..100,0..1&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&amp;display=swap">
+<link rel="stylesheet" href="css/site.css">
+<title>Privacy and terms · Mandatum</title>
+<meta name="description" content="What the Mandatum website and plugin collect (nothing), which third-party services your browser contacts, and the terms the software is offered under.">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="./" aria-label="Mandatum, home">
+      <svg class="brand-mk" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true" focusable="false"><clipPath id="bm-disc"><circle cx="16" cy="16" r="14"/></clipPath><g clip-path="url(#bm-disc)"><rect x="4" y="0" width="1" height="32" opacity=".7"/><rect x="7" y="0" width="2" height="32" opacity=".85"/><rect x="11" y="0" width="3" height="32"/><rect x="18" y="0" width="14" height="32"/></g><rect class="gate" x="15" y="1" width="2" height="30"/></svg>
+      <span>Mandatum</span>
+    </a>
+    <nav class="nav" aria-label="Sections">
+      <a href="./">Back to the site</a>
+    </nav>
+    <a class="gh" href="https://github.com/mohamedbechirkefi/mandatum">
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+      <span>GitHub</span>
+    </a>
+  </div>
+</header>
+
+<main id="main" class="legal">
+  <div class="wrap">
+    <div class="sec-no"><span>&sect;</span>Last updated 30 November 2026</div>
+    <h1>Privacy and terms</h1>
+    <p class="legal-lede">Mandatum is a free, open source plugin for Claude Code, published by Mohamed Bechir Kefi under the MIT licence. This page says what this website and the plugin collect, which outside services your browser contacts, and the terms the software comes with.</p>
+
+    <h2>In short</h2>
+    <ul>
+      <li>This website sets no cookies, uses no analytics or trackers, has no forms and no accounts, and collects nothing about you.</li>
+      <li>The playground runs in your browser. The commands you type are not sent anywhere.</li>
+      <li>The plugin runs on your computer, sends no telemetry and makes no network requests of its own.</li>
+      <li>The software is provided as is, without warranty. You stay responsible for what you run and what you approve.</li>
+    </ul>
+
+    <h2>This website</h2>
+    <p>The site is a set of static files. It has no server code, keeps no database and stores nothing in your browser. Your browser does contact three outside services while you read it, and each handles your request under its own policy:</p>
+    <ul>
+      <li><b>GitHub Pages</b> hosts the site. Like any web host, GitHub receives your IP address and the technical details of each request, and may keep them in its logs. See the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub General Privacy Statement</a>.</li>
+      <li><b>Google Fonts</b> serves the typefaces. Your browser requests them from Google, which receives your IP address and browser details. See <a href="https://developers.google.com/fonts/faq/privacy">Google Fonts privacy</a> and the <a href="https://policies.google.com/privacy">Google Privacy Policy</a>.</li>
+      <li><b>jsDelivr</b> serves Pyodide, the Python runtime the playground uses. It is requested only when you reach the playground, and jsDelivr receives your IP address and browser details. See the <a href="https://www.jsdelivr.com/terms/privacy-policy-jsdelivr-net">jsDelivr privacy policy</a>.</li>
+    </ul>
+    <p>No one running this site receives your data from these services, and none of them is asked to track you on its behalf.</p>
+
+    <h2>The playground</h2>
+    <p>The playground runs the plugin's real classifier inside your browser, in Python compiled for the web. A command you type is checked on your own device and is gone when you close the page. It is not sent to this site, to GitHub, or to anyone else.</p>
+
+    <h2>The plugin</h2>
+    <ul>
+      <li>It runs locally, inside Claude Code, using the Python standard library.</li>
+      <li>It sends no telemetry, and none of its code opens a network connection.</li>
+      <li>It reads and writes files only in your project's <code>.mandatum/</code> folder.</li>
+      <li>At the start of a session it loads the first part of <code>.mandatum/STATUS.md</code> into the session's context. Claude Code then sends that context to the model like the rest of the conversation, so keep secrets out of the status file.</li>
+      <li>Claude Code and the model are provided by Anthropic under Anthropic's own terms and <a href="https://www.anthropic.com/legal/privacy">privacy policy</a>. Mandatum does not change what Claude Code sends or stores.</li>
+    </ul>
+
+    <h2>The repository</h2>
+    <p>Issues, pull requests, stars and comments on the GitHub repository are public and governed by GitHub's terms and privacy statement. Do not post personal or confidential information there.</p>
+
+    <h2>Terms of use</h2>
+    <ul>
+      <li><b>No warranty.</b> Mandatum is provided "as is", without warranty of any kind, as the <a href="https://github.com/mohamedbechirkefi/mandatum/blob/main/LICENSE">MIT licence</a> states. To the extent the law allows, the author is not liable for any loss or damage arising from its use, including lost data, published work or costs.</li>
+      <li><b>A guard rail, not a sandbox.</b> The gate hook reads the text of commands. It can miss a command built at run time or an action taken from inside a script, and it is not a security product. Use Claude Code's own permissions and sandboxing, backups and code review alongside it.</li>
+      <li><b>Your decisions stay yours.</b> You are responsible for the commands you approve, the grants you add, and everything published, deleted or paid for from your machine and accounts.</li>
+      <li><b>Not affiliated with Anthropic.</b> Mandatum is an independent project. It is not made, endorsed or supported by Anthropic. Claude and Claude Code are trademarks of Anthropic. Other names belong to their owners.</li>
+    </ul>
+
+    <h2>Changes and contact</h2>
+    <p>If what the site or the plugin collects ever changes, this page changes first, and its history is in the <a href="https://github.com/mohamedbechirkefi/mandatum/commits/main/site/privacy.html">repository</a>. For a question about this page, open an issue on <a href="https://github.com/mohamedbechirkefi/mandatum/issues">GitHub</a>.</p>
+  </div>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="foot-brand">
+      <img src="logo.svg" alt="" width="44" height="44">
+      <div>
+        <p class="foot-name">Mandatum <span>0.1.0</span></p>
+        <p>Claude does the work. You keep the decisions.</p>
+      </div>
+    </div>
+    <ul class="foot-links">
+      <li><a href="https://github.com/mohamedbechirkefi/mandatum">GitHub</a></li>
+      <li><a href="https://github.com/mohamedbechirkefi/mandatum/blob/main/LICENSE">MIT licence</a></li>
+      <li><a href="./#playground">Playground</a></li>
+      <li><a href="privacy.html">Privacy and terms</a></li>
+    </ul>
+    <p class="foot-note">No cookies, no analytics, no trackers.</p>
+  </div>
+</footer>
+</body>
+</html>
