@@ -233,7 +233,7 @@ def new_decision(root, title):
     return did
 
 
-def new_journal(root, slug):
+def new_journal(root, slug, body=None):
     slug = re.sub(r"[^a-z0-9]+", "-", slug.lower()).strip("-") or "entry"
     base = path(root, "journal", "%s-%s" % (today(), slug))
     os.makedirs(os.path.dirname(base), exist_ok=True)
@@ -243,10 +243,15 @@ def new_journal(root, slug):
     tpl = read(path(root, "templates", "journal.md")) or "# {id}\n"
     head = git(root, "rev-parse", "--short", "HEAD") or "none"
     dirty = "yes" if git(root, "status", "--porcelain") else "no"
-    body = (tpl.replace("{id}", os.path.basename(p)[:-3]).replace("{date}", today())
-            .replace("{commit}", head).replace("{dirty}", dirty))
+    if body is None:
+        text = (tpl.replace("{id}", os.path.basename(p)[:-3]).replace("{date}", today())
+                .replace("{commit}", head).replace("{dirty}", dirty))
+    else:
+        # The entry in one step: the stamped header, then the text the caller wrote.
+        text = "# %s\n\n- **Date:** %s\n- **Commit:** %s (uncommitted changes: %s)\n\n%s\n" % (
+            os.path.basename(p)[:-3], today(), head, dirty, body.strip("\n"))
     with open(p, "w", encoding="utf-8") as fh:
-        fh.write(body)
+        fh.write(text)
     return p
 
 
@@ -280,6 +285,25 @@ def gate_request(root, gate, item):
         with open(p, "w", encoding="utf-8") as fh:
             fh.write(text)
     return gid
+
+
+def write_handoff(root, note):
+    """Archive the current handoff and put `note` in its place, dated, in one step. Also
+    refreshes the "Last updated" date. Returns the archived id or None."""
+    hid = rotate_handoff(root)
+    p = path(root, "STATUS.md")
+    with Lock(root, "status"):
+        text = read(p)
+        span = _section(text, "Handoff")
+        entry = "%s: %s" % (today(), note.strip())
+        if span is None:
+            text = text.rstrip("\n") + "\n\n## Handoff\n\n%s\n" % entry
+        else:
+            text = text[:span[0]] + "\n%s\n\n" % entry + text[span[1]:].lstrip("\n")
+        text = re.sub(r"(Last updated: )\S+", lambda m: m.group(1) + today(), text, count=1)
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    return hid
 
 
 def rotate_handoff(root):
@@ -324,17 +348,22 @@ against the repository (does the recorded commit match, do the named tests pass)
 2. Route: an explicit request from the owner wins; otherwise take the highest-priority unblocked \
 phase and execute its phase doc toward its exit criteria.
 3. Small change (under about half an hour, no gate, no new claim)? Just do it and verify it. \
-No phase doc, no interview. Note it in the handoff.
+No phase doc, no interview. STATUS.md is already below and the charter's state is above: do not \
+read them, config.json or grants.json again unless the task changes them. Read each source file \
+once, the parts you need. Record the change in one call: \
+`mandatum handoff "<what changed; how it was verified>"`.
 4. Gates (FREEZE, SPEND, PUBLIC, RIGHTS, CONTACT, DESTRUCTIVE, OWNER) belong to the owner. OWNER \
 covers the approved charter, config.json and grants.json: only the owner changes them. A hook asks \
 the owner when it recognises a command or a file write that reaches a gate. It does not see \
 everything, and RIGHTS has no hook, so stopping at a gate is your job whether or not the hook \
 fires. If the answer is no or absent, do not rephrase the command: record it \
 (`mandatum gate <GATE> "<item>"`), mark the phase gated, and work on something unblocked.
-5. Anything measured or discovered gets a journal entry (`mandatum journal <slug>`), negative \
-results included. Non-trivial choices get a decision (`mandatum decision "<title>"`).
+5. Anything measured or discovered gets a journal entry with the template's sections, written in \
+one call (`mandatum journal <slug> --body - <<'EOF'` ... `EOF`), negative results included. \
+Non-trivial choices get a decision (`mandatum decision "<title>"`).
 6. A claim of "done" needs evidence produced now: the check's own exit code or PASS line.
-7. Before you stop after real work: update STATUS.md (phase states, ledger, handoff).
+7. Before you stop after real work: `mandatum handoff "<note>"` records the handoff; edit \
+STATUS.md's phase table or ledger only where they changed.
 Skills: /mandatum:continue, :phase, :build, :verify, :decide, :release, :design, :report, :closeout."""
 
 

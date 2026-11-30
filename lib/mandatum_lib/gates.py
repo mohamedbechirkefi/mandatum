@@ -1432,6 +1432,10 @@ def _patched(names, seg, base):
 RECORDS = (".mandatum/STATUS.md", ".mandatum/DECISIONS.md", ".mandatum/HANDOFFS.md",
            ".mandatum/INCIDENTS.md", ".mandatum/CLAIMS.md", ".mandatum/CHARTER.md",
            ".mandatum/journal", ".mandatum/phases", ".mandatum/sheets")
+# Logs that are only ever appended to: overwriting one loses history. The others are
+# rewritten as a matter of course (the status file, a journal entry being filled in), so
+# only deleting or moving them asks.
+APPEND_ONLY = (".mandatum/DECISIONS.md", ".mandatum/HANDOFFS.md", ".mandatum/INCIDENTS.md")
 RECORD_WRITERS = {"rm", "mv", "truncate", "shred", "unlink", "cp", "install", "ln", "dd", "rsync"}
 
 
@@ -1492,10 +1496,15 @@ def _check_paths(seg, cmd, args, root, cfg, here):
             if why:
                 found.append(Finding("OWNER", "hook-control",
                                      "the command can change `%s`, which %s" % (path, why)))
-        if kind in ("clobber", "move") or (kind == "write" and cmd in RECORD_WRITERS):
+        deletes = kind == "move" or (cmd in ("rm", "unlink", "shred", "truncate")
+                                     and kind in ("write", "move"))
+        overwrites = kind == "clobber" or (kind == "write" and cmd in RECORD_WRITERS)
+        if deletes or overwrites:
             rec = _relation(full, root, [])[2]
-            if any(rec == r or rec.startswith(r + "/") or (r + "/").startswith(rec + "/")
-                   and kind == "move" for r in RECORDS):
+            if (deletes and any(rec == r or rec.startswith(r + "/") or
+                                (r + "/").startswith(rec + "/") and kind == "move"
+                                for r in RECORDS)) or \
+                    (overwrites and not deletes and rec in APPEND_ONLY):
                 found.append(Finding("DESTRUCTIVE", "mandatum-record",
                                      "the command can delete or overwrite `%s`, part of the "
                                      "project's own record" % rec))
@@ -1697,10 +1706,17 @@ def classify_command(command, root, cfg, cwd=None, _depth=0):
         words = [a for a in _command_words(args) if not a.startswith("-")]
         return cmd in ("cp", "rsync", "install", "scp") and len(words) >= 2 and \
             not CONTROL_MENTION.search(words[-1])
-    if CONTROL_MENTION.search(command) and any(
-            c and c not in READ_ONLY and c not in TRIVIAL and not copies_from(c, a)
-            for c, a, _ in norm) and not (
-            len(norm) == 1 and copies_from(norm[0][0], norm[0][1]) and not heredoc_bodies(command)):
+
+    def reads_only(cmd, args):
+        return (cmd in READ_ONLY or cmd in TRIVIAL or copies_from(cmd, args)
+                or (cmd in ("sed", "gsed") and not _edits_in_place(cmd, args)))
+    # The mention counts where it sits in a part that does more than read, or in a script
+    # body (heredoc, inline code) that could write the file without naming it as an
+    # argument. A mention in `cat .mandatum/config.json` beside other commands does not.
+    mentioned = [(c, a) for (c, a, _), seg in zip(norm, segs)
+                 if c and CONTROL_MENTION.search(" ".join(seg))]
+    if any(CONTROL_MENTION.search(b) for b in heredoc_bodies(command)) or any(
+            not reads_only(c, a) for c, a in mentioned):
         found.append(Finding("OWNER", "control-file",
                              "the command mentions a file that controls the gates and is not "
                              "read-only"))

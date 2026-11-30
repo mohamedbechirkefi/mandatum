@@ -1,6 +1,6 @@
 {
   "name": "mandatum",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Makes Claude Code ask before anything you cannot undo, and resume any project with one word. Hooks put pushes, deletions, spending and frozen files in front of you; the plan, decisions and handoff live in plain files, so the next session continues where the last one stopped.",
   "author": {
     "name": "Mohamed Bechir Kefi",

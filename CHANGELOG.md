@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.2 (2026-11-30)
+
+A measurement showed that resuming a project under 0.1.1 cost 22% more tokens than
+plain Claude Code on three small tasks (`mandatum-launch` protocol, 18 runs). Most of it
+was round trips, not records. This version keeps every record and step and cuts the
+round trips.
+
+- `mandatum handoff "<note>"` records the new handoff in one call (archiving the old one
+  and dating the entry). `mandatum handoff` with no note still archives only.
+- `mandatum journal <slug> --body -` writes a whole entry in one call: the date and commit
+  are stamped above the text, and any template section the text lacks is named.
+- The session brief tells Claude that the status file and the charter's state are
+  already in front of it, so it does not read them, `config.json` or `grants.json` again
+  unless the task changes them, reads each source file once, and records with the two
+  commands above.
+- Two false alarms from 0.1.1 are gone. Filling in a new journal entry (`cat > .mandatum/
+  journal/...`) and rewriting the status file no longer ask; deleting a record, and
+  overwriting the append-only logs (decisions, handoffs, incidents), still do. Reading a
+  control file (`cat .mandatum/config.json`) beside other commands no longer reaches
+  OWNER; writing it from a script still does.
+
 ## 0.1.1 (2026-11-30)
 
 - The question for a single named push now says what it would publish, read from the
