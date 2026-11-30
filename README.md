@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/mohamedbechirkefi/mandatum/actions/workflows/tests.yml"><img src="https://github.com/mohamedbechirkefi/mandatum/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-C8402F" alt="MIT licence"></a>
-  <img src="https://img.shields.io/badge/version-0.1.0-12100E" alt="version 0.1.0">
+  <img src="https://img.shields.io/badge/version-0.1.1-12100E" alt="version 0.1.1">
   <img src="https://img.shields.io/badge/python-standard%20library%20only-4C9A6A" alt="Python, standard library only">
 </p>
 
@@ -274,6 +274,9 @@ What has been checked:
   runs both on every change.
 - A reviewer with fresh context attacked the documentation against the code before the
   first release. Its findings were fixed in the code or stated here as limits.
+- Before 0.1.1, a second reviewer searched the gate for commands it should stop and did
+  not (wrapped commands, monorepo publishes, cloud command lines, ways to switch the hook
+  off). The fifteen kinds it found are fixed and each is pinned by a test.
 
 What has not:
 
@@ -296,8 +299,13 @@ Known limits of the design:
   files as a side effect will pass unnoticed. It catches mistakes and drift. It does not
   contain an adversary. Use Claude Code's own permissions and sandboxing for that.
 - **Frozen paths are matched in the command text.** A script that opens the file
-  itself, a path built from a variable, and a symbolic link to the path are not seen.
+  itself and a path built from a variable are not seen.
   [docs/CONFIG.md](docs/CONFIG.md) lists what is.
+- **Only Claude Code's own tools pass through the hook.** It watches the shell and the
+  file tools (Write, Edit, MultiEdit, NotebookEdit). A file written through an MCP
+  server's tool does not reach it.
+- **A command longer than 200,000 characters is not read.** The hook asks the owner
+  about it instead, so that checking it cannot outlast the hook's time limit.
 - **History rewrites are only partly gated.** `git filter-branch`, `git filter-repo`,
   `git reset --hard` and a force push ask. `git rebase` and `git commit --amend` pass.
 - **The hooks need `python3`.** On a machine where `python3` is not on the PATH, the

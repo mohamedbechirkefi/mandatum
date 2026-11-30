@@ -184,11 +184,21 @@ def decide(root, cfg, findings, command, spend=True):
     live = [f for f in findings if modes.get(f.gate, "ask") != "off"]
     if not live:
         return "allow", "every gate this reaches is switched off in config.json"
-    if command and gates.allowed_by_config(command, cfg):
-        return "allow", "covered by an allow rule in config.json"
     needed = sorted(set(f.gate for f in live))
-    if command and state.consume_grants(root, needed, command, spend=spend):
+    # A rule or grant covers a command only part by part: with several parts that each
+    # reach a gate, every one of them must be covered on its own.
+    parts = gates.gated_parts(command, root, cfg) if command else None
+    several = parts is None or len(parts) > 1
+    if command and (gates.allowed_by_config(command, cfg) if not several else
+                    parts is not None and all(gates.allowed_by_config(t, cfg) for t, _ in parts)):
+        return "allow", "covered by an allow rule in config.json"
+    if command and not several and state.consume_grants(root, needed, command, spend=spend):
         return "allow", "covered by a standing grant"
+    if command and parts and several and all(
+            state.consume_grants(root, g, t, spend=False) for t, g in parts):
+        for t, g in parts if spend else []:
+            state.consume_grants(root, g, t, spend=True)
+        return "allow", "covered by standing grants, one for each part of the command"
     detail = "; ".join("%s (%s)" % (f.reason, f.gate) for f in live)
     names = ", ".join("G-" + g for g in needed)
     tail = (" Only the owner decides this. If the owner declines or is not here, do not rephrase "

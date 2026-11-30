@@ -21,6 +21,12 @@ SECRETS = [
     ("API key", re.compile(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{24,}\b")),
     ("Slack token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("Hugging Face token", re.compile(r"\bhf_[A-Za-z0-9]{30,}\b")),
+    ("Stripe live key", re.compile(r"\b(?:sk|rk)_live_[0-9A-Za-z]{20,}\b")),
+    ("npm token", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
+    ("GitLab token", re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b")),
+    ("PyPI token", re.compile(r"\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}")),
+    ("Slack webhook", re.compile(r"https://hooks\.slack\.com/services/[A-Za-z0-9/]{20,}")),
 ]
 ENV_FILE = re.compile(r"(^|/)\.env(\.(?!example|sample|template)[\w.-]+)?$")
 BINARY_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".woff", ".woff2", ".ttf",
@@ -89,12 +95,51 @@ def _commit_identities(root, ident, allow_emails=()):
             % (wrong, len(commits), shown))
 
 
+def _a(name):
+    return ("an " if name[:1].lower() in "aeiou" or name.startswith(("npm", "RSA", "SSH", "HF"))
+            else "a ") + name
+
+
+def _history_secrets(root, current=(), limit=20):
+    """Secrets added in the commits about to be published, including ones a later commit
+    removed: a push publishes every commit, not only the last tree. With an upstream the
+    commits are those not yet on it; with none (a first publication), all of HEAD's history.
+    Secrets already reported in the current files (`current`, as (path, kind) pairs) are
+    not repeated. Returns failure lines, at most `limit`."""
+    code, _ = _git(root, "rev-parse", "--verify", "--quiet", "@{u}")
+    span = "@{u}..HEAD" if code == 0 else "HEAD"
+    code, out = _git(root, "log", span, "-p", "--no-color", "--no-ext-diff", "--format=%x1e%h",
+                     "--diff-filter=ACMR", "--no-renames")
+    if code != 0:
+        return []
+    found, seen = [], set()
+    for chunk in out.split("\x1e")[1:]:
+        sha, _, body = chunk.partition("\n")
+        path = "?"
+        for line in body.split("\n"):
+            if line.startswith("+++ "):
+                path = line[6:] if line.startswith("+++ b/") else line[4:]
+                continue
+            if not line.startswith("+") or len(line) > 4000:
+                continue
+            for name, pat in SECRETS:
+                if pat.search(line) and (path, name) not in seen and (path, name) not in current:
+                    seen.add((path, name))
+                    found.append("commit %s, %s: %s was committed here. It is gone from the "
+                                 "files now but still in the history a push publishes"
+                                 % (sha.strip(), path, _a(name)))
+                    if len(found) >= limit:
+                        return found
+    return found
+
+
 def run(root, cfg):
     rel_cfg = cfg.get("release", {})
     fails, warns = [], []
     files, is_git = tracked_files(root)
     allow_emails = set(e.lower() for e in rel_cfg.get("allow_emails", []))
     max_bytes = float(rel_cfg.get("max_file_mb", 20)) * 1024 * 1024
+    in_tree = set()
     for rel in files:
         full = os.path.join(root, rel)
         if ENV_FILE.search(rel):
@@ -125,7 +170,8 @@ def run(root, cfg):
                 fails.append("%s:%d: home directory path" % (rel, n))
             for name, pat in SECRETS:
                 if pat.search(line):
-                    fails.append("%s:%d: looks like a %s" % (rel, n, name))
+                    fails.append("%s:%d: looks like %s" % (rel, n, _a(name)))
+                    in_tree.add((rel, name))
     if not any(re.match(r"(?i)^(licen[sc]e|copying)(\.\w+)?$", f) for f in files):
         warns.append("no licence file at the top level; the licence choice is the owner's")
     if is_git:
@@ -144,6 +190,9 @@ def run(root, cfg):
             _, have = _git(root, "config", "user." + key)
             if have.strip() != want:
                 fails.append("git user.%s is not the configured release identity" % key)
+        for line in _history_secrets(root, in_tree):
+            if line not in fails:
+                fails.append(line)
         if ident.get("name") or ident.get("email"):
             problem = _commit_identities(root, ident, allow_emails)
             if problem:
