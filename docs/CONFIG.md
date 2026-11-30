@@ -67,6 +67,13 @@ something and pushes inside loops are refused regardless of this setting. A push
 commands that only read (`cd`, `echo`, `git status`) is not a chain in this sense: it
 asks like any push.
 
+The question for a push that reaches the PUBLIC gate says what it would publish. The hook
+reads it from the local repository, without fetching: the commit each source names, its
+destination, the commits the remote does not have as of the last fetch, whether the
+remote would need a force push to take it, and the branch that is checked out. The hook
+sees a command before any of it runs, so this is the state at the moment of the question,
+which is why a push must run as its own command.
+
 ## frozen
 
 Paths that must not change without your word: a held-out test set, a registered

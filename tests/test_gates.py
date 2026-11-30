@@ -1,7 +1,10 @@
 """The gate classifier: which commands pass, which ask the owner, which are refused."""
+import os
+import shutil
+import tempfile
 import unittest
 
-from helpers import ProjectCase, cli, state
+from helpers import ProjectCase, cli, git, state
 from mandatum_lib import gates
 
 
@@ -742,6 +745,76 @@ class Decide(ProjectCase):
         self.assertTrue(out.stdout.startswith("DENY"))
         out = self.run_cli("check", "ls")
         self.assertEqual((out.returncode, out.stdout.strip()), (0, "ALLOW"))
+
+
+class PushQuestion(ProjectCase):
+    """The PUBLIC question for a single named push says what it would publish, read from
+    the local repository without fetching."""
+
+    def setUp(self):
+        super().setUp()
+        self.config = self.cfg()
+        self.remote = os.path.realpath(tempfile.mkdtemp(prefix="mandatum-remote-"))
+        self.addCleanup(shutil.rmtree, self.remote, True)
+        git(self.remote, "init", "-q", "--bare")
+        self.commit("first")
+        git(self.root, "remote", "add", "origin", self.remote)
+        git(self.root, "push", "-q", "origin", "main:main")
+
+    def commit(self, subject):
+        self.write("f-%s.txt" % subject.replace(" ", "-"), subject)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", subject)
+
+    def reason(self, command):
+        found = gates.classify_command(command, self.root, self.config, self.root)
+        return [f.reason for f in found if f.rule == "git-push"][0]
+
+    def test_names_the_commits_the_remote_does_not_have(self):
+        self.commit("add parser")
+        self.commit("fix anchors")
+        git(self.root, "switch", "-q", "-c", "release")
+        why = self.reason("git push origin main:main")
+        self.assertIn("`main` at ", why)
+        self.assertIn('("fix anchors") to `origin/main`', why)
+        self.assertIn("2 commits not on `origin/main` as of the last fetch", why)
+        self.assertIn("add parser", why)
+        self.assertIn("Checked-out branch: `release`", why)
+
+    def test_says_when_nothing_is_new(self):
+        self.assertIn("nothing `origin/main` does not already have", self.reason(
+            "git push origin main:main"))
+
+    def test_a_branch_the_remote_has_not_seen(self):
+        git(self.root, "switch", "-q", "-c", "topic")
+        self.commit("topic work")
+        self.assertIn("a branch this clone has not seen on `origin`",
+                      self.reason("git push origin topic:topic"))
+
+    def test_tags_and_force_pushes(self):
+        git(self.root, "tag", "v1.0.0")
+        self.assertIn("tag `v1.0.0` at ", self.reason(
+            "git push origin refs/tags/v1.0.0:refs/tags/v1.0.0"))
+        self.commit("second")
+        git(self.root, "push", "-q", "origin", "main:main")
+        git(self.root, "reset", "-q", "--hard", "HEAD~1")
+        self.assertIn("the force push overwrites commits on the remote",
+                      self.reason("git push --force origin main:main"))
+        self.assertIn("the remote will refuse it unless it is forced",
+                      self.reason("git push origin main:main"))
+
+    def test_refused_pushes_and_unknown_refs_keep_the_plain_reason(self):
+        found = gates.classify_command("git push origin HEAD:main", self.root, self.config,
+                                       self.root)
+        self.assertEqual([f.reason for f in found if f.rule == "git-push"],
+                         ["pushes commits to a remote"])
+        self.assertEqual(self.reason("git push origin no-such-branch:main"),
+                         "pushes commits to a remote")
+
+    def test_outside_a_repository_nothing_is_added(self):
+        elsewhere = os.path.realpath(tempfile.mkdtemp(prefix="mandatum-norepo-"))
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        self.assertEqual(gates.push_detail(elsewhere, "origin", ["main:main"]), "")
 
 
 if __name__ == "__main__":

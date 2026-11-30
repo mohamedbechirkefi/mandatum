@@ -11,6 +11,7 @@ import fnmatch
 import os
 import re
 import shlex
+import subprocess
 
 GATES = ("FREEZE", "SPEND", "PUBLIC", "RIGHTS", "CONTACT", "DESTRUCTIVE", "OWNER")
 
@@ -211,6 +212,78 @@ def normalise(seg):
     return _strip_version(out[0]), out[1:], looped
 
 
+def _git_out(base, *args):
+    """Output of a read-only git command, or None. Never fetches, never takes a lock."""
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+    try:
+        run = subprocess.run(["git", "-C", base] + list(args), capture_output=True, text=True,
+                             timeout=2, env=env)
+    except Exception:  # no git, no subprocess (the browser playground), or too slow
+        return None
+    return run.stdout.strip() if run.returncode == 0 else None
+
+
+def _subject(text, width=60):
+    return text if len(text) <= width else text[:width - 3].rstrip() + "..."
+
+
+def push_detail(base, remote, refspecs, forced=False):
+    """What a single named push would publish, read from the local repository: the commit
+    each source names, where it goes, and the commits the remote does not have as of the
+    last fetch. Shown in the owner's question so the approval covers what will actually
+    happen. Empty when it cannot be worked out; nothing is ever fetched."""
+    if not refspecs or _git_out(base, "rev-parse", "--is-inside-work-tree") != "true":
+        return ""
+    parts = []
+    for spec in refspecs[:3]:
+        src, _, dst = spec.lstrip("+").partition(":")
+        dst = dst or src
+        if not src:
+            continue
+        head = _git_out(base, "log", "-1", "--format=%h %s", src + "^{commit}", "--")
+        if not head:
+            continue
+        sha, _, subj = head.partition(" ")
+        short = dst[len("refs/heads/"):] if dst.startswith("refs/heads/") else dst
+        line = "`%s` at %s (\"%s\") to `%s/%s`" % (src, sha, _subject(subj), remote, short)
+        if dst.startswith("refs/tags/") or _git_out(base, "show-ref", "--verify", "-q",
+                                                     "refs/tags/" + src) is not None:
+            tag = dst[len("refs/tags/"):] if dst.startswith("refs/tags/") else dst
+            parts.append("tag `%s` at %s (\"%s\") to `%s`" % (tag, sha, _subject(subj), remote))
+            continue
+        tracking = "refs/remotes/%s/%s" % (remote, short)
+        if _git_out(base, "rev-parse", "--verify", "-q", tracking) is None:
+            total = _git_out(base, "rev-list", "--count", src)
+            line += ", a branch this clone has not seen on `%s`%s" % (
+                remote, " (%s commits in its history)" % total if total else "")
+        else:
+            new = _git_out(base, "log", "--format=%h %s", "-n", "6", tracking + ".." + src, "--")
+            count = _git_out(base, "rev-list", "--count", tracking + ".." + src)
+            if new is None or count is None:
+                parts.append(line)
+                continue
+            if count == "0":
+                line += ", nothing `%s/%s` does not already have as of the last fetch" % (
+                    remote, short)
+            else:
+                shown = new.splitlines()[:5]
+                line += ", %s commit%s not on `%s/%s` as of the last fetch: %s" % (
+                    count, "" if count == "1" else "s", remote, short,
+                    "; ".join(_subject(c, 50) for c in shown))
+                if int(count) > len(shown):
+                    line += "; and %d more" % (int(count) - len(shown))
+            if _git_out(base, "merge-base", "--is-ancestor", tracking, src) is None:
+                line += ". It does not contain `%s/%s` as last fetched, so %s" % (
+                    remote, short, "the force push overwrites commits on the remote" if forced
+                    else "the remote will refuse it unless it is forced")
+        parts.append(line)
+    if not parts:
+        return ""
+    current = _git_out(base, "symbolic-ref", "--short", "-q", "HEAD")
+    return "Would publish: %s. Checked-out branch: %s" % (
+        "; ".join(parts), "`%s`" % current if current else "none (detached HEAD)")
+
+
 def _git_sub(args):
     i = 0
     while i < len(args):
@@ -258,7 +331,13 @@ def _check_git(args, cfg, ctx):
                                  "a force push overwrites history on the remote"))
         if "--delete" in flags or "-d" in flags or any(r.startswith(":") for r in refspecs):
             found.append(Finding("DESTRUCTIVE", "remote-ref-delete", "deletes a ref on the remote"))
-        found.append(Finding("PUBLIC", "git-push", "pushes commits to a remote"))
+        reason = "pushes commits to a remote"
+        if not any(f.verdict == "deny" for f in found) and not bulk and len(pos) >= 2:
+            forced = any(f.rule == "force-push" for f in found)
+            detail = push_detail(_git_base(args, ctx.get("here") or "."), pos[0], refspecs, forced)
+            if detail:
+                reason += ". " + detail
+        found.append(Finding("PUBLIC", "git-push", reason))
     elif sub == "reset" and "--hard" in rest:
         found.append(Finding("DESTRUCTIVE", "git-reset-hard", "discards uncommitted work"))
     elif sub == "clean" and any(a.startswith("-") and "f" in a for a in rest):
@@ -1039,7 +1118,7 @@ def classify_command(command, root, cfg, cwd=None, _depth=0):
                 found.append(Finding("DESTRUCTIVE", "inline-delete",
                                      "inline code that deletes a directory tree"))
         ctx = {"looped": looped or looped_any,
-               "others": any(i != idx for i in active)}
+               "others": any(i != idx for i in active), "here": here}
         if cmd == "git":
             found += _check_git(args, cfg, ctx)
         if cmd == "mandatum" and _positional(args)[:2] in (["grant", "add"], ["grant", "revoke"]):
