@@ -23,6 +23,11 @@
 - `mandatum debt` collects `shortcut:` comments into `.mandatum/DEBT.md`.
 - Ideas for the last four from Ponytail (MIT), rewritten in Mandatum's own words.
 
+Measured with the same protocol as 0.1.2 (three small tasks, 18 runs, the same records
+required of both arms): 45% less than plain Claude Code asked in a follow-up for the same
+records, against 40% for 0.1.2, with every task passing and every record kept. No
+session in that measurement used the graph, so its effect is not part of the figure.
+
 ## 0.1.2 (2026-11-30)
 
 A measurement showed that resuming a project under 0.1.1 cost 22% more tokens than
