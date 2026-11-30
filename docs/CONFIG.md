@@ -41,7 +41,8 @@ an edit and you are asked to confirm it.
     "max_file_mb": 20,
     "allow_emails": []
   },
-  "prose": { "banned": ["..."] }
+  "prose": { "banned": ["..."] },
+  "graph": { "max_files": 5000 }
 }
 ```
 
@@ -247,6 +248,12 @@ The check reads the files git tracks now. It does not read the content of old co
 long dash character and three stock phrases; see `templates/config.json` for the exact
 strings. Add the phrases you do not want in your documents. A pass means the listed strings are absent, nothing more.
 
+## graph
+
+Used by `mandatum graph`. `max_files` (default 5000) caps how many tracked files are
+read, in path order; the report says when the cap was reached. The section is optional.
+Files over 1 MB are never read, whatever the setting.
+
 ## Standing grants
 
 `.mandatum/grants.json` is managed with `mandatum grant` (or `/mandatum:grant`), not by
@@ -265,6 +272,8 @@ the same code path, without running anything or spending a use.
 
 `mandatum check`, `release-check`, `prose` and `trace` also run in a directory with no
 `.mandatum/` here or above. They print `No .mandatum/ here: using default settings.`
-first, use the defaults on this page, and end with their usual verdict line. The
+first, use the defaults on this page, and end with their usual verdict line.
+`mandatum graph` also runs there: its first line says so, and it keeps the graph in
+`mandatum-graph/` in the current directory instead of `.mandatum/graph/`. The
 commands that write records (`decision`, `journal`, `gate`, `handoff`, `grant`) and
 `status` need a project.

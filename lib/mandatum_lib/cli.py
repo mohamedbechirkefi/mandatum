@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import __version__, gates, release, state, trace
+from . import __version__, gates, graph, release, state, trace
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEMPLATES = os.path.join(PLUGIN_ROOT, "templates")
@@ -318,6 +318,66 @@ def cmd_prose(args):
     sys.exit(1 if bad else 0)
 
 
+def graph_place():
+    """(root to read, folder for the output, max files) for the graph commands. Inside a
+    project the graph lives in .mandatum/graph/; outside one, in mandatum-graph/ here."""
+    root = state.find_root()
+    if root is not None:
+        cfg, _ = state.load_config(root)
+    else:
+        root, cfg = os.getcwd(), state.DEFAULT_CONFIG
+        print("No .mandatum/ here: the graph is kept in mandatum-graph/ in this directory.")
+    folder, _ = graph.out_dir(state.find_root())
+    try:
+        limit = int(cfg.get("graph", {}).get("max_files", graph.MAX_FILES))
+    except (TypeError, ValueError, AttributeError):
+        limit = graph.MAX_FILES
+    return root, folder, max(limit, 1)
+
+
+def saved_graph(root, folder, limit):
+    """The saved graph, or one built now when none is saved; says which, and when stale."""
+    g = graph.load(folder)
+    if g is None:
+        print("No graph.json in %s yet: built one in memory for this answer. "
+              "`mandatum graph build` saves it, with the viewer." % os.path.relpath(folder))
+        return graph.build(root, limit)
+    if graph.stale(root, folder, limit):
+        print("Files changed after graph.json was built: this answer may be out of date. "
+              "`mandatum graph build` refreshes it.")
+    return g
+
+
+def cmd_graph(args):
+    want = {"build": 0, "explain": 1, "callers": 1, "path": 2}[args.action]
+    if len(args.names) != want:
+        sys.exit("Usage: mandatum graph build | explain <name> | callers <name> | path <a> <b>")
+    root, folder, limit = graph_place()
+    if args.action == "build":
+        g = graph.build(root, limit)
+        paths = graph.write(g, folder)
+        print(graph.summary(g))
+        print("Wrote graph.json, GRAPH.md and graph.html to %s" % os.path.relpath(folder))
+        print("Open the viewer: %s" % paths[-1])
+        if os.path.exists(os.path.join(root, "graphify-out", "graph.json")):
+            print(graph.ASK_GRAPHIFY)
+        return
+    g = saved_graph(root, folder, limit)
+    nodes = []
+    for name in args.names:
+        node, message = graph.pick(g, name)
+        if node is None:
+            print(message)
+            sys.exit(1)
+        nodes.append(node)
+    if args.action == "explain":
+        print(graph.explain(g, nodes[0]))
+    elif args.action == "callers":
+        print(graph.callers(g, nodes[0]))
+    else:
+        print(graph.render_path(g, nodes[0], nodes[1]))
+
+
 def _hook_scripts():
     """(scripts named by hooks/hooks.json, problem or None)."""
     listing = os.path.join(PLUGIN_ROOT, "hooks", "hooks.json")
@@ -479,6 +539,11 @@ def build_parser():
     p = sub.add_parser("prose", help="flag banned phrases in documents")
     p.add_argument("files", nargs="+")
     p.set_defaults(fn=cmd_prose)
+    p = sub.add_parser("graph", help="map the code: build the graph, then ask where a name "
+                                     "is and what uses it")
+    p.add_argument("action", choices=["build", "explain", "path", "callers"])
+    p.add_argument("names", nargs="*", help="a node name (explain, callers) or two (path)")
+    p.set_defaults(fn=cmd_graph)
     sub.add_parser("doctor", help="report the setup").set_defaults(fn=cmd_doctor)
     return ap
 
