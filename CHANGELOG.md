@@ -20,6 +20,14 @@ round trips.
   overwriting the append-only logs (decisions, handoffs, incidents), still do. Reading a
   control file (`cat .mandatum/config.json`) beside other commands no longer reaches
   OWNER; writing it from a script still does.
+- The brief carries a project map: each tracked text file with its line count and where
+  its top-level definitions or headings start (`brief.map_chars`, default 3000, `0` turns
+  it off). A session opens the lines a task touches instead of reading whole files to
+  find them.
+- The brief asks for economy where it costs nothing in the record: open only the lines
+  a task needs, keep command output short, make related edits in one step, run the full
+  suite once at the end, and keep the final report short, since the handoff and the
+  journal hold the detail. The brief is shorter than before with all eight rules.
 - Removing a folder the same command created with `mktemp` (`d=$(mktemp -d); ...;
   rm -r "$d"`) no longer asks.
 

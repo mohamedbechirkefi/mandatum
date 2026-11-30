@@ -343,29 +343,80 @@ BRIEF = """This project runs under a mandate (see {dir}/). The owner holds inten
 irreversible commitment; you execute toward the charter's end state and stop at the gates.
 
 How to work here:
-1. STATUS.md below is the source of truth, not this conversation. Before trusting it, check it \
-against the repository (does the recorded commit match, do the named tests pass).
-2. Route: an explicit request from the owner wins; otherwise take the highest-priority unblocked \
-phase and execute its phase doc toward its exit criteria.
-3. Small change (under about half an hour, no gate, no new claim)? Just do it and verify it. \
-No phase doc, no interview. STATUS.md is already below and the charter's state is above: do not \
-read them, config.json or grants.json again unless the task changes them. Read each source file \
-once, the parts you need. Record the change in one call: \
-`mandatum handoff "<what changed; how it was verified>"`. The handoff does not replace the \
-journal: a measurement or finding made on the way still gets its entry (rule 5).
+1. STATUS.md below is the source of truth, not this conversation. Check it against the \
+repository before trusting it (recorded commit, named tests).
+2. Route: an explicit request from the owner wins; otherwise take the highest unblocked phase \
+and work its phase doc toward its exit criteria.
+3. Small change (under about half an hour, no gate, no new claim)? Do it and verify it: no \
+phase doc, no interview. STATUS.md and the charter's state are already here; do not read them, \
+config.json or grants.json again unless the task changes them.
 4. Gates (FREEZE, SPEND, PUBLIC, RIGHTS, CONTACT, DESTRUCTIVE, OWNER) belong to the owner. OWNER \
-covers the approved charter, config.json and grants.json: only the owner changes them. A hook asks \
-the owner when it recognises a command or a file write that reaches a gate. It does not see \
-everything, and RIGHTS has no hook, so stopping at a gate is your job whether or not the hook \
-fires. If the answer is no or absent, do not rephrase the command: record it \
-(`mandatum gate <GATE> "<item>"`), mark the phase gated, and work on something unblocked.
-5. Anything measured or discovered gets a journal entry with the template's sections, written in \
-one call (`mandatum journal <slug> --body - <<'EOF'` ... `EOF`), negative results included. \
+covers the approved charter, config.json and grants.json. A hook asks the owner when it \
+recognises a command or write that reaches a gate; it does not see everything and RIGHTS has no \
+hook, so stopping at a gate is your job either way. If the answer is no or absent, do not \
+rephrase the command: record it (`mandatum gate <GATE> "<item>"`) and work on something unblocked.
+5. Anything measured or discovered gets a journal entry with the template's sections, in one \
+call (`mandatum journal <slug> --body - <<'EOF'` ... `EOF`), negative results included. \
 Non-trivial choices get a decision (`mandatum decision "<title>"`).
-6. A claim of "done" needs evidence produced now: the check's own exit code or PASS line.
-7. Before you stop after real work: `mandatum handoff "<note>"` records the handoff; edit \
-STATUS.md's phase table or ledger only where they changed.
+6. "Done" needs evidence produced now: the check's own exit code or PASS line.
+7. Before you stop after real work: `mandatum handoff "<what changed; how it was verified>"`. \
+It does not replace the journal. Edit STATUS.md's phases or ledger only where they changed.
+8. Everything you read stays in context for every later turn. Use the project map to open only \
+the lines a task touches (grep -n, Read with offset and limit), keep command output short, make \
+related edits in one step, run targeted tests while working and the full suite once at the end. \
+End with a short report; the handoff and journal keep the detail.
 Skills: /mandatum:continue, :phase, :build, :verify, :decide, :release, :design, :report, :closeout."""
+
+
+MAP_SKIP = re.compile(r"(^|/)(\.mandatum|\.git|node_modules|dist|build|vendor|\.venv|venv)(/|$)")
+MAP_TEXT = (".py", ".js", ".ts", ".tsx", ".jsx", ".mjs", ".go", ".rs", ".rb", ".java", ".kt",
+            ".swift", ".c", ".h", ".cpp", ".cs", ".php", ".sh", ".md", ".toml", ".yml", ".yaml",
+            ".json", ".cfg", ".ini", ".txt", ".html", ".css", ".sql")
+MAP_DEFS = {
+    ".py": re.compile(r"^(?:class|def|async def) (\w+)"),
+    ".js": re.compile(r"^(?:export )?(?:default )?(?:async )?(?:function\*? (\w+)|class (\w+)|"
+                      r"(?:const|let) (\w+) = (?:async )?(?:\(|function))"),
+    ".go": re.compile(r"^func (?:\([^)]*\) )?(\w+)|^type (\w+)"),
+    ".rs": re.compile(r"^(?:pub )?(?:fn|struct|enum|trait|impl) (\w+)"),
+    ".rb": re.compile(r"^\s{0,2}(?:def|class|module) ([\w.?!]+)"),
+    ".md": re.compile(r"^#{1,3} (.+)"),
+}
+for _ext in (".ts", ".tsx", ".jsx", ".mjs"):
+    MAP_DEFS[_ext] = MAP_DEFS[".js"]
+
+
+def project_map(root, limit=3000):
+    """A compact outline of the tracked files: each file's line count and where its
+    top-level definitions or headings start. It lets a session open the lines a task
+    touches instead of reading whole files to find them."""
+    out = git(root, "ls-files")
+    if not out:
+        return ""
+    lines, used = [], 0
+    for rel in out.split("\n"):
+        if not rel or MAP_SKIP.search(rel) or not rel.lower().endswith(MAP_TEXT):
+            continue
+        try:
+            with open(os.path.join(root, rel), encoding="utf-8") as fh:
+                text = fh.read(2_000_000)
+        except (OSError, UnicodeDecodeError):
+            continue
+        n = text.count("\n") + (0 if text.endswith("\n") or not text else 1)
+        pat = MAP_DEFS.get(os.path.splitext(rel)[1].lower())
+        defs = []
+        if pat and n > 60:
+            for i, line in enumerate(text.split("\n"), 1):
+                m = pat.match(line)
+                if m:
+                    name = next(g for g in m.groups() if g)
+                    defs.append("%s %d" % (name.strip()[:40], i))
+        entry = "%s (%d lines)%s" % (rel, n, (": " + ", ".join(defs)) if defs else "")
+        if used + len(entry) > limit:
+            lines.append("(map cut at %d characters; `git ls-files` lists the rest)" % limit)
+            break
+        lines.append(entry)
+        used += len(entry) + 1
+    return "\n".join(lines)
 
 
 def brief(root, cfg):
@@ -385,5 +436,10 @@ def brief(root, cfg):
     if head:
         parts.append("Repository head now: %s%s" % (
             head, " (uncommitted changes present)" if git(root, "status", "--porcelain") else ""))
+    limit_map = int(cfg.get("brief", {}).get("map_chars", 3000))
+    pmap = project_map(root, limit_map) if limit_map > 0 else ""
+    if pmap:
+        parts.append("Project map (tracked files, line counts, where definitions and headings "
+                     "start):\n" + pmap)
     parts.append("----- %s -----\n%s" % (os.path.join(DIR, "STATUS.md"), cut or "(missing)"))
     return "\n\n".join(parts)

@@ -98,6 +98,19 @@ class Records(ProjectCase):
                    state.read(p).replace("(write the new handoff here)", "CLI done."))
         self.assertEqual(state.rotate_handoff(self.root), "H-002")
 
+    def test_the_brief_carries_a_project_map(self):
+        self.write("app.py", "import os\n\n" + "\n".join("x%d = %d" % (i, i) for i in range(70)) +
+                   "\n\ndef load(path):\n    return path\n\nclass Store:\n    pass\n")
+        self.write("README.md", "# Demo\n\n## Usage\n\nrun it\n")
+        git(self.root, "add", "-A")
+        brief = state.brief(self.root, state.load_config(self.root)[0])
+        self.assertIn("Project map", brief)
+        self.assertRegex(brief, r"app\.py \(\d+ lines\): load \d+, Store \d+")
+        self.assertIn("README.md (5 lines)", brief)
+        self.assertNotIn(".mandatum/", brief.split("Project map", 1)[1].split("-----", 1)[0])
+        off = self.cfg(brief={"map_chars": 0})
+        self.assertNotIn("Project map", state.brief(self.root, off))
+
     def test_handoff_in_one_call(self):
         out = self.run_cli("handoff", "Added --format json; 3 new tests pass.")
         self.assertEqual(out.returncode, 0, out.stderr)
