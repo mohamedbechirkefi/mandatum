@@ -1,6 +1,6 @@
 {
   "note": "Recorded by scripts/build_site.py from the real `bin/mandatum check`, run in a temporary project with the config below. Do not edit by hand.",
-  "mandatum_version": "0.1.2",
+  "mandatum_version": "0.2.0",
   "config": {
     "gates": {
       "FREEZE": "ask",

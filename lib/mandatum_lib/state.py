@@ -29,6 +29,7 @@ DEFAULT_CONFIG = {
     "release": {"branch": "", "identity": {"name": "", "email": ""}, "max_file_mb": 20,
                 "allow_emails": []},
     "prose": {"banned": ["\u2014", "delve", "it's worth noting", "in today's fast-paced"]},
+    "graph": {"max_files": 5000},
 }
 
 
@@ -443,5 +444,9 @@ def brief(root, cfg):
     if pmap:
         parts.append("Project map (tracked files, line counts, where definitions and headings "
                      "start):\n" + pmap)
+    if os.path.exists(path(root, "graph", "graph.json")):
+        parts.append("A code graph is built (.mandatum/graph/). `mandatum graph explain <name>`, "
+                     "`path <a> <b>` and `callers <name>` answer where X is and what uses it "
+                     "without reading files.")
     parts.append("----- %s -----\n%s" % (os.path.join(DIR, "STATUS.md"), cut or "(missing)"))
     return "\n\n".join(parts)

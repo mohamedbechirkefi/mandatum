@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+
+- `mandatum graph build` maps the tracked code and documents into a graph: files,
+  classes, functions, Markdown sections and SQL tables, joined by `defines`, `imports`,
+  `inherits`, `calls`, `references` and `mentions`. Every edge says whether it is stated
+  in the source (EXTRACTED) or resolved by Mandatum (INFERRED), with the file and line as
+  evidence. Python is read through its syntax tree; JavaScript, TypeScript, Go, Rust,
+  Ruby and Java through patterns. Outputs a JSON graph, a one-minute report (hubs,
+  subsystems) and a self-contained interactive viewer. `mandatum graph explain`, `path`
+  and `callers` answer "where is it and what uses it" without reading files. Standard
+  library only; deterministic. Ideas from Graphify (Apache-2.0), which the skills point
+  to when it is installed.
+- `/mandatum:build` writes only what the task needs: before new code it asks whether the
+  change needs to exist, whether the repository, the standard library, the platform or
+  an installed dependency already does it, and whether it can be one line. It never cuts
+  validation, error handling, security or accessibility, leaves a test behind risky
+  logic, marks deliberate shortcuts and ends with what it did not check.
+- `/mandatum:review` reviews a change past the diff (callers, a real data flow) and ranks
+  what to fix. `/mandatum:audit` maps a whole repository and gives one verdict on what to
+  fix first.
+- `mandatum debt` collects `shortcut:` comments into `.mandatum/DEBT.md`.
+- Ideas for the last four from Ponytail (MIT), rewritten in Mandatum's own words.
+
+Measured with the same protocol as 0.1.2 (three small tasks, 18 runs, the same records
+required of both arms): 45% less than plain Claude Code asked in a follow-up for the same
+records, against 40% for 0.1.2, with every task passing and every record kept. No
+session in that measurement used the graph, so its effect is not part of the figure.
+
 ## 0.1.2 (2026-11-30)
 
 A measurement showed that resuming a project under 0.1.1 cost 22% more tokens than

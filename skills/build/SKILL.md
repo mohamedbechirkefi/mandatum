@@ -23,6 +23,38 @@ answers it is the expected answer, committed before the model runs.
 The reason is mechanical, not moral: after you have seen the output, any expectation you
 write is fitted to it.
 
+## Write only what the task needs
+
+Read the code the change touches and trace the real flow first. Then, before writing
+anything new, stop at the first of these that holds:
+
+1. Does this need to exist at all? A request can often be met by a setting, a deletion
+   or a change of default.
+2. Does the repository already do it? Look for an existing function, component or
+   helper (`mandatum graph explain <name>` and `callers` answer this without reading
+   files when the project has a graph).
+3. Does the standard library or the platform do it? A browser has a date input; Python
+   has `pathlib`, `csv` and `json`.
+4. Does a dependency the project already installed do it?
+5. Can it be one line, or a few?
+6. Only then write the minimum that meets the acceptance line.
+
+The aim is the smallest correct change, not the shortest code. Never cut trust-boundary
+validation, error handling on data that can be lost, security checks or accessibility to
+make a change smaller.
+
+Logic with a branch, a loop, a parser, money, permissions or user input leaves at least
+one small test behind, even when the change is small.
+
+When you take a deliberate shortcut (a hard-coded limit, a skipped edge case, a temporary
+workaround), mark it where it lives with a comment that starts `shortcut:` and says when
+to revisit it, for example `# shortcut: single currency; revisit when invoices go
+abroad`. `mandatum debt` collects these into a ledger so "later" does not become
+"never".
+
+End your report with what you did not do or did not check, and any risk the owner
+should know about.
+
 ## Characterise before changing
 
 Before modifying behaviour that exists, pin it with a test that passes on the current

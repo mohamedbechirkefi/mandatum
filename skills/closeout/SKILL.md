@@ -33,7 +33,9 @@ the next session an hour of archaeology.
    session created, by name.
 7. **Nothing left the machine** that the owner did not approve. Commit only if the owner
    asked for commits or the charter says to.
-8. **Incident?** If the process caught or missed something today, one dated line in
+8. **Shortcuts?** If the session left `shortcut:` comments, `mandatum debt` refreshes
+   `.mandatum/DEBT.md`.
+9. **Incident?** If the process caught or missed something today, one dated line in
    `.mandatum/INCIDENTS.md`. Otherwise nothing.
 
 ## The handoff
