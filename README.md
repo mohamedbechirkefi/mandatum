@@ -284,6 +284,9 @@ mandatum graph callers classify_command # who calls, imports, inherits or links 
 mandatum graph path cmd_check decide    # the shortest chain between two names
 ```
 
+A name that several nodes share is listed, not guessed; give its file to pick one
+(`mandatum graph explain state.py:brief`) or its line (`state.py:425`).
+
 Every edge says whether the source states it (EXTRACTED: an import line, a class
 statement, a Markdown link, a foreign key) or Mandatum resolved it by name (INFERRED:
 calls, inheritance from another file, names in backticks), and names the file and line

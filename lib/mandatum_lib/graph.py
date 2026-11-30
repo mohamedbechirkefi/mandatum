@@ -1137,6 +1137,14 @@ def find(g, name):
     exact = [n for n in nodes if name in keys(n)]
     if exact:
         return exact, "exact"
+    if ":" in name:
+        # `state.py:brief` or `state.py:425`: a name or a line inside one file
+        part, _, rest = name.rpartition(":")
+        inside = [n for n in nodes if n["file"] == part or n["file"].endswith("/" + part)]
+        hits = [n for n in inside if (str(n["line"]) == rest and n["kind"] != "file")
+                or rest in keys(n)]
+        if hits:
+            return hits, "in " + part
     low = name.lower()
     folded = [n for n in nodes if low in {k.lower() for k in keys(n)}]
     if folded:
@@ -1156,7 +1164,10 @@ def pick(g, name):
     if how != "substring" and len(code) == 1:
         return code[0], None
     ranked = sorted(hits, key=lambda n: (-n.get("links", 0), n["id"]))
-    lines = ["%d nodes match \"%s\" (%s); name one of these:" % (len(hits), name, how)]
+    lines = ["%d nodes match \"%s\" (%s); name one of these, with its file when names "
+             "repeat (`%s:%s`):" % (len(hits), name, how,
+                                     posixpath.basename(ranked[0]["file"]),
+                                     ranked[0]["name"].split(".")[-1])]
     lines += ["  %-11s %-40s %s" % (n["kind"], n["name"], where(n)) for n in ranked[:25]]
     if len(hits) > 25:
         lines.append("  ... and %d more" % (len(hits) - 25))
