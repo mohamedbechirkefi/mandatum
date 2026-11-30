@@ -1,0 +1,4 @@
+# Numbers that `mandatum trace` should not look for in a result file.
+# One per line:  document path | token exactly as printed | reason
+# A line without a reason is ignored, so every exception explains itself.
+# Example:  README.md | 99.9% | quoted from the vendor's published SLA, not our measurement

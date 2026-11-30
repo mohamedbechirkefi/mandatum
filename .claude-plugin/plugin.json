@@ -1,0 +1,27 @@
+{
+  "name": "mandatum",
+  "version": "0.1.0",
+  "description": "Makes Claude Code ask before anything you cannot undo, and resume any project with one word. Hooks put pushes, deletions, spending and frozen files in front of you; the plan, decisions and handoff live in plain files, so the next session continues where the last one stopped.",
+  "author": {
+    "name": "Mohamed Bechir Kefi",
+    "url": "https://github.com/mohamedbechirkefi"
+  },
+  "homepage": "https://mohamedbechirkefi.github.io/mandatum/",
+  "repository": "https://github.com/mohamedbechirkefi/mandatum",
+  "license": "MIT",
+  "keywords": [
+    "workflow",
+    "guardrails",
+    "hooks",
+    "permissions",
+    "planning",
+    "handoff",
+    "verification",
+    "release",
+    "long-running",
+    "project-management"
+  ],
+  "network": {
+    "hosts": []
+  }
+}

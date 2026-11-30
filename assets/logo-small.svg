@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="Mandatum">
+  <title>Mandatum</title>
+  <!-- A disc. Claude's half is drawn in lines that thicken toward the gate; the owner's half is solid. The line between them is the gate. -->
+  <style>.mk-i{fill:#12100E}.mk-f{fill:#C8402F}.mk-gi{stop-color:#12100E}.mk-gs{stop-color:#C8402F}.mk-ga{stop-color:#D2732D}@media (prefers-color-scheme:dark){.mk-i{fill:#F4EFE6}.mk-f{fill:#E2604C}.mk-gi{stop-color:#F4EFE6}.mk-gs{stop-color:#E2604C}.mk-ga{stop-color:#DC8338}}</style>
+  <clipPath id="s8"><circle cx="7.5" cy="8" r="6.5"/></clipPath><g clip-path="url(#s8)" fill="#12100E" class="mk-i"><rect x="2" y="0" width="1" height="16"/><rect x="4" y="0" width="2" height="16"/><rect x="9" y="0" width="7" height="16"/></g><rect x="7" y="0" width="1" height="16" fill="#C8402F" class="mk-f"/>
+</svg>

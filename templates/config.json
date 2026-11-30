@@ -1,0 +1,45 @@
+{
+  "gates": {
+    "FREEZE": "ask",
+    "SPEND": "ask",
+    "PUBLIC": "ask",
+    "CONTACT": "ask",
+    "DESTRUCTIVE": "ask",
+    "OWNER": "ask"
+  },
+  "push": {
+    "named_refs_only": true
+  },
+  "frozen": [],
+  "allow": [],
+  "custom": [],
+  "safe_delete": [
+    "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cache",
+    ".turbo", ".parcel-cache", ".next", ".nuxt", ".svelte-kit", ".wrangler", ".venv", "venv",
+    ".tox", ".nox", "dist", "target", "htmlcov", ".coverage", ".DS_Store"
+  ],
+  "closeout": {
+    "mode": "block",
+    "min_files": 3,
+    "remind_minutes": 45
+  },
+  "trace": {
+    "docs": [],
+    "sources": [],
+    "min_decimals": 1,
+    "integer_min_digits": 4,
+    "strict": false
+  },
+  "release": {
+    "branch": "",
+    "identity": {
+      "name": "",
+      "email": ""
+    },
+    "max_file_mb": 20,
+    "allow_emails": []
+  },
+  "prose": {
+    "banned": ["\u2014", "delve", "it's worth noting", "in today's fast-paced"]
+  }
+}

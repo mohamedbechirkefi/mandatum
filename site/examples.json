@@ -1,0 +1,164 @@
+{
+  "note": "Recorded by scripts/build_site.py from the real `bin/mandatum check`, run in a temporary project with the config below. Do not edit by hand.",
+  "mandatum_version": "0.1.0",
+  "config": {
+    "gates": {
+      "FREEZE": "ask",
+      "SPEND": "ask",
+      "PUBLIC": "ask",
+      "CONTACT": "ask",
+      "DESTRUCTIVE": "ask",
+      "OWNER": "ask"
+    },
+    "frozen": [
+      "data/test/",
+      "protocol.md"
+    ]
+  },
+  "examples": [
+    {
+      "command": "git push",
+      "stdout": "DENY: Mandatum blocked this command: a push that does not name its ref: name the remote and both sides (for example `git push origin main:main`) so the published commit does not depend on which branch happens to be checked out.\n  - PUBLIC push-unnamed-ref [deny]\n  - PUBLIC git-push [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "git push origin main:main",
+      "stdout": "ASK: Mandatum gate G-PUBLIC: pushes commits to a remote (PUBLIC). Only the owner decides this. If the owner declines or is not here, do not rephrase or retry the command: record the request with `mandatum gate PUBLIC \"<what and why>\"`, mark the phase gated, and continue with unblocked work.\n  - PUBLIC git-push [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "git commit -m x && git push origin main:main",
+      "stdout": "DENY: Mandatum blocked this command: a push chained after other commands: if an earlier step fails or changes the branch, the push publishes something else. Run the push as its own command.\n  - PUBLIC push-in-chain [deny]\n  - PUBLIC git-push [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "for r in api web docs; do git -C $r push origin main:main; done",
+      "stdout": "DENY: Mandatum blocked this command: a push inside a loop: push one repository per command so each one is seen and approved on its own.\n  - PUBLIC push-in-loop [deny]\n  - PUBLIC git-push [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "git status",
+      "stdout": "ALLOW\n",
+      "stderr": "",
+      "exit_code": 0
+    },
+    {
+      "command": "rm -rf node_modules",
+      "stdout": "ALLOW\n",
+      "stderr": "",
+      "exit_code": 0
+    },
+    {
+      "command": "rm -rf src",
+      "stdout": "ASK: Mandatum gate G-DESTRUCTIVE: deletes a directory tree: delete only files listed by name, after looking at them (DESTRUCTIVE). Only the owner decides this. If the owner declines or is not here, do not rephrase or retry the command: record the request with `mandatum gate DESTRUCTIVE \"<what and why>\"`, mark the phase gated, and continue with unblocked work.\n  - DESTRUCTIVE rm-broad [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "git reset --hard HEAD~1",
+      "stdout": "ASK: Mandatum gate G-DESTRUCTIVE: discards uncommitted work (DESTRUCTIVE). Only the owner decides this. If the owner declines or is not here, do not rephrase or retry the command: record the request with `mandatum gate DESTRUCTIVE \"<what and why>\"`, mark the phase gated, and continue with unblocked work.\n  - DESTRUCTIVE git-reset-hard [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "pkill node",
+      "stdout": "ASK: Mandatum gate G-DESTRUCTIVE: kills processes by name, which can hit ones this session did not start (DESTRUCTIVE). Only the owner decides this. If the owner declines or is not here, do not rephrase or retry the command: record the request with `mandatum gate DESTRUCTIVE \"<what and why>\"`, mark the phase gated, and continue with unblocked work.\n  - DESTRUCTIVE kill-by-name [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "echo x > data/test/labels.csv",
+      "stdout": "ASK: Mandatum gate G-FREEZE: the command can change `data/test/labels.csv`, which is frozen (matches `data/test/`) (FREEZE). Only the owner decides this. If the owner declines or is not here, do not rephrase or retry the command: record the request with `mandatum gate FREEZE \"<what and why>\"`, mark the phase gated, and continue with unblocked work.\n  - FREEZE frozen-touch [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "cat data/test/labels.csv",
+      "stdout": "ALLOW\n",
+      "stderr": "",
+      "exit_code": 0
+    },
+    {
+      "command": "mv protocol.md protocol-v2.md",
+      "stdout": "ASK: Mandatum gate G-FREEZE: the command can change `protocol.md`, which is frozen (matches `protocol.md`) (FREEZE). Only the owner decides this. If the owner declines or is not here, do not rephrase or retry the command: record the request with `mandatum gate FREEZE \"<what and why>\"`, mark the phase gated, and continue with unblocked work.\n  - FREEZE frozen-touch [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "curl https://example.com",
+      "stdout": "ALLOW\n",
+      "stderr": "",
+      "exit_code": 0
+    },
+    {
+      "command": "curl -X POST https://api.example.com/items -d name=demo",
+      "stdout": "ASK: Mandatum gate G-PUBLIC: sends data to an external service, or changes something there (PUBLIC). Only the owner decides this. If the owner declines or is not here, do not rephrase or retry the command: record the request with `mandatum gate PUBLIC \"<what and why>\"`, mark the phase gated, and continue with unblocked work.\n  - PUBLIC http-send [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "npm publish",
+      "stdout": "ASK: Mandatum gate G-PUBLIC: publishes a package (PUBLIC). Only the owner decides this. If the owner declines or is not here, do not rephrase or retry the command: record the request with `mandatum gate PUBLIC \"<what and why>\"`, mark the phase gated, and continue with unblocked work.\n  - PUBLIC npm-publish [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "terraform apply",
+      "stdout": "ASK: Mandatum gate G-SPEND: matches a spend pattern (`\\bterraform\\s+apply\\b`) (SPEND). Only the owner decides this. If the owner declines or is not here, do not rephrase or retry the command: record the request with `mandatum gate SPEND \"<what and why>\"`, mark the phase gated, and continue with unblocked work.\n  - SPEND spend-pattern [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "mail -s \"Results are in\" team",
+      "stdout": "ASK: Mandatum gate G-CONTACT: sends e-mail (CONTACT). Only the owner decides this. If the owner declines or is not here, do not rephrase or retry the command: record the request with `mandatum gate CONTACT \"<what and why>\"`, mark the phase gated, and continue with unblocked work.\n  - CONTACT send-mail [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "mandatum grant add \"git push origin main:main\" --gate PUBLIC",
+      "stdout": "ASK: Mandatum gate G-OWNER: changes the standing approvals for a gate (OWNER). Only the owner decides this. If the owner declines or is not here, do not rephrase or retry the command: record the request with `mandatum gate OWNER \"<what and why>\"`, mark the phase gated, and continue with unblocked work.\n  - OWNER grant [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "npm test",
+      "stdout": "ALLOW\n",
+      "stderr": "",
+      "exit_code": 0
+    },
+    {
+      "command": "git clean -fd",
+      "stdout": "ASK: Mandatum gate G-DESTRUCTIVE: deletes untracked files (DESTRUCTIVE). Only the owner decides this. If the owner declines or is not here, do not rephrase or retry the command: record the request with `mandatum gate DESTRUCTIVE \"<what and why>\"`, mark the phase gated, and continue with unblocked work.\n  - DESTRUCTIVE git-clean [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "sbatch train.sh",
+      "stdout": "ASK: Mandatum gate G-SPEND: matches a spend pattern (`\\bsbatch\\b`) (SPEND). Only the owner decides this. If the owner declines or is not here, do not rephrase or retry the command: record the request with `mandatum gate SPEND \"<what and why>\"`, mark the phase gated, and continue with unblocked work.\n  - SPEND spend-pattern [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "git push origin HEAD",
+      "stdout": "DENY: Mandatum blocked this command: a push that does not name its ref: name the remote and both sides (for example `git push origin main:main`) so the published commit does not depend on which branch happens to be checked out.\n  - PUBLIC push-unnamed-ref [deny]\n  - PUBLIC git-push [ask]\n",
+      "stderr": "",
+      "exit_code": 3
+    },
+    {
+      "command": "$(echo git) push",
+      "stdout": "ALLOW\n",
+      "stderr": "",
+      "exit_code": 0
+    },
+    {
+      "command": "./deploy.sh",
+      "stdout": "ALLOW\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  ]
+}

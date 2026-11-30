@@ -1,0 +1,748 @@
+"""The gate classifier: which commands pass, which ask the owner, which are refused."""
+import unittest
+
+from helpers import ProjectCase, cli, state
+from mandatum_lib import gates
+
+
+class Classify(ProjectCase):
+    def setUp(self):
+        super().setUp()
+        self.config = self.cfg(frozen=["data/test/", "protocol.md"])
+
+    def findings(self, command):
+        return gates.classify_command(command, self.root, self.config, self.root)
+
+    def verdict(self, command):
+        return cli.decide(self.root, self.config, self.findings(command), command)[0]
+
+    def gates_of(self, command):
+        return sorted(set(f.gate for f in self.findings(command)))
+
+    def rules_of(self, command):
+        return sorted(f.rule for f in self.findings(command))
+
+    def test_everyday_commands_pass_untouched(self):
+        for command in [
+            "ls -la",
+            "git status",
+            "git commit -m 'wip'",
+            "git add .mandatum/config.json",
+            "git log --oneline | head -5",
+            "git checkout main",
+            "git restore --staged a.py",
+            "npm test",
+            "uv run pytest -q",
+            "rm build/out.txt",
+            "rm -rf node_modules dist",
+            "rm -rf /tmp/scratch-dir",
+            "curl https://example.com/data.json",
+            "curl -X POST http://localhost:3000/api -d '{}'",
+            "cat .mandatum/config.json",
+            "cat protocol.md",
+            "cp protocol.md backup.md",
+            "python3 eval.py --data data/test/a.csv",
+            "grep -rn 'rm -rf' .",
+            "echo 'git push origin main'",
+            "gh api repos/o/r",
+            "gh pr view 3",
+            "vercel dev",
+            "mandatum grant list",
+            "mandatum status",
+            "docker build -t img .",
+            "sed -n '1,5p' protocol.md",
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(self.rules_of(command), [])
+
+    def test_publishing_asks_the_owner(self):
+        for command in [
+            "git push origin main:main",
+            "git -C /somewhere/repo push origin main:main",
+            "cd repo && git push origin main:main",
+            "git push origin v1.2.0",
+            "gh repo create demo --public",
+            "gh pr create --title x --body y",
+            "gh release create v1 --notes x",
+            "gh api -X PATCH repos/o/r -f description=x",
+            "gh api repos/o/r/topics --method PUT --input topics.json",
+            "npm publish",
+            "pnpm publish --access public",
+            "npx wrangler deploy",
+            "wrangler pages deploy dist",
+            "vercel --prod",
+            "docker push ghcr.io/o/img:1",
+            "twine upload dist/*",
+            "python3 -m twine upload dist/*",
+            "cargo publish",
+            "scp report.pdf user@host:/srv/www/",
+            "curl -X POST https://api.example.com/v1/things -d @body.json",
+            "curl --data-binary @f https://hooks.example.com/x",
+            "sudo npm publish",
+            "FOO=1 npm publish",
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(self.gates_of(command), ["PUBLIC"])
+                self.assertEqual(self.verdict(command), "ask")
+
+    def test_push_rules_are_refused_not_asked(self):
+        cases = {
+            "git push": "push-unnamed-ref",
+            "git push origin": "push-unnamed-ref",
+            "git push origin HEAD:main": "push-unnamed-ref",
+            "git push origin HEAD": "push-unnamed-ref",
+            "git add -A && git commit -m x && git push origin main:main": "push-in-chain",
+            "npm test; git push origin main:main": "push-in-chain",
+            "git commit -am x && git push origin main:main": "push-in-chain",
+            "for r in a b; do git -C $r push origin main:main; done": "push-in-loop",
+            "ls | xargs -I{} git -C {} push origin main:main": "push-in-loop",
+            "bash -c 'git push'": "push-unnamed-ref",
+            "bash -lc 'git push'": "push-unnamed-ref",
+            "sh -ec 'git push'": "push-unnamed-ref",
+            "eval git push": "push-unnamed-ref",
+        }
+        for command, rule in cases.items():
+            with self.subTest(command=command):
+                self.assertIn(rule, self.rules_of(command))
+                self.assertEqual(self.verdict(command), "deny")
+
+    def test_a_single_named_push_is_not_a_chain_or_a_loop(self):
+        for command in [
+            "git push origin main:main",
+            "cd repo && git push origin main:main",
+            "git push origin main:main 2>&1 | tail -3",
+            "git status && git push origin main:main",
+            "git push origin main:main; gh api repos/o/r/commits/main --jq .sha",
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(self.rules_of(command), ["git-push"])
+
+    def test_a_push_never_shares_a_line_with_something_that_moves_the_tree(self):
+        for command in [
+            "git checkout dev && git push origin main:main",
+            "git remote set-url origin https://example.com/x.git && git push origin main:main",
+            "sed -i '' 's/a/b/' f && git push origin main:main",
+            "git push origin main:main && git -C ../other push origin main:main",
+            "gh repo create x --public && git push origin main:main",
+        ]:
+            with self.subTest(command=command):
+                self.assertIn("push-in-chain", self.rules_of(command))
+
+    def test_indirect_forms_still_reach_the_gate(self):
+        cases = {
+            "python3 -c \"import os; os.system('git push')\"": "PUBLIC",
+            "python3 -c \"import subprocess; subprocess.run(['git', 'push'])\"": "PUBLIC",
+            "python3 - <<'EOF'\nimport shutil\nshutil.rmtree('src')\nEOF": "DESTRUCTIVE",
+            "node -e \"fs.rmSync('src', {recursive: true})\"": "DESTRUCTIVE",
+            "bash <<'EOF'\nnpm publish\nEOF": "PUBLIC",
+            "ssh deploy@host 'rm -rf /srv/app'": "DESTRUCTIVE",
+            "ssh -p 2222 -i key host npm publish": "PUBLIC",
+            "wget --post-data=a=1 https://example.com/": "PUBLIC",
+            "kill -9 $(pgrep node)": "DESTRUCTIVE",
+            "pgrep -f vite | xargs kill": "DESTRUCTIVE",
+            "aws s3 rm s3://bucket/x --recursive": "DESTRUCTIVE",
+            "rsync -av --delete a/ b/": "DESTRUCTIVE",
+            "docker system prune -af": "DESTRUCTIVE",
+            "docker compose down -v": "DESTRUCTIVE",
+            "dropdb app": "DESTRUCTIVE",
+            "sqlite3 app.db 'DELETE FROM users'": "DESTRUCTIVE",
+            "redis-cli FLUSHALL": "DESTRUCTIVE",
+            "git checkout -f main": "DESTRUCTIVE",
+            "git switch --discard-changes main": "DESTRUCTIVE",
+            "git reflog expire --expire=now --all": "DESTRUCTIVE",
+            "tar xzf a.tgz -C data/test/": "FREEZE",
+            "unzip a.zip -d data/test": "FREEZE",
+            "python3 /opt/plugins/mandatum/bin/mandatum grant add 'npm publish' --gate PUBLIC":
+                "OWNER",
+        }
+        for command, gate in cases.items():
+            with self.subTest(command=command):
+                self.assertIn(gate, self.gates_of(command))
+
+    def test_look_alikes_stay_quiet(self):
+        for command in [
+            "ssh host ls -la",
+            "kill 4312",
+            "grep -rn 'DROP TABLE' migrations/",
+            "sqlite3 app.db 'select count(*) from users'",
+            "gh api graphql -f query='query { viewer { login } }'",
+            "cat .mandatum/grants.json | python3 -m json.tool",
+            "python3 -c \"print('hello')\"",
+            "cat > notes.md <<'EOF'\nRemember to git push and rm -rf build later.\nEOF",
+            "docker rm -f web",
+            "rsync -av a/ b/",
+            "wget https://example.com/x.tar.gz",
+            "tar xzf a.tgz -C vendor/",
+            "git switch -c feature",
+            "bash -x scripts/check.sh",
+            "bash -lc 'ls -la'",
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(self.rules_of(command), [])
+
+    def test_unnamed_push_allowed_when_the_project_turns_the_rule_off(self):
+        self.config = self.cfg(push={"named_refs_only": False})
+        self.assertEqual(self.rules_of("git push"), ["git-push"])
+        self.assertEqual(self.verdict("git push"), "ask")
+
+    def test_destructive_commands_ask(self):
+        for command in [
+            "git reset --hard HEAD~1",
+            "git clean -fd",
+            "git checkout -- src/a.py",
+            "git checkout .",
+            "git restore src/a.py",
+            "git branch -D feature",
+            "git stash drop",
+            "rm -rf src",
+            "rm -r results/",
+            "rm *.log",
+            "find . -name '*.pyc' -delete",
+            "pkill node",
+            "killall python",
+            "psql -c 'DROP TABLE users'",
+            "gh repo delete demo --yes",
+            "terraform destroy",
+            "dd if=/dev/zero of=disk.img",
+        ]:
+            with self.subTest(command=command):
+                self.assertIn("DESTRUCTIVE", self.gates_of(command))
+                self.assertEqual(self.verdict(command), "ask")
+
+    def test_force_push_reaches_two_gates(self):
+        self.assertEqual(self.gates_of("git push --force origin main:main"),
+                         ["DESTRUCTIVE", "PUBLIC"])
+        self.assertEqual(self.gates_of("git push origin +main:main"), ["DESTRUCTIVE", "PUBLIC"])
+        self.assertEqual(self.gates_of("git push origin :old-branch"), ["DESTRUCTIVE", "PUBLIC"])
+
+    def test_spend_patterns_ask(self):
+        for command in ["terraform apply", "modal run train.py", "sbatch job.sh",
+                        "pulumi up --yes"]:
+            with self.subTest(command=command):
+                self.assertIn("SPEND", self.gates_of(command))
+        self.config = self.cfg(spend={"patterns": [r"\bopenai\b"]})
+        self.assertEqual(self.gates_of("python call_openai.py"), [])
+        self.assertEqual(self.gates_of("openai api chat.completions.create"), ["SPEND"])
+        self.assertEqual(self.gates_of("terraform apply"), [])
+
+    def test_frozen_artifacts_stop_writers_not_readers(self):
+        for command in [
+            "rm data/test/a.csv",
+            "echo x > protocol.md",
+            "echo x >> protocol.md",
+            "cp new.md protocol.md",
+            "mv protocol.md old.md",
+            "sed -i '' 's/a/b/' protocol.md",
+            "python3 gen.py > data/test/b.csv",
+            "git rm protocol.md",
+            "tee protocol.md",
+        ]:
+            with self.subTest(command=command):
+                self.assertIn("FREEZE", self.gates_of(command))
+        self.assertEqual([f.gate for f in gates.classify_write(
+            "protocol.md", self.root, self.config)], ["FREEZE"])
+        self.assertEqual([f.gate for f in gates.classify_write(
+            self.root + "/data/test/new.csv", self.root, self.config)], ["FREEZE"])
+        self.assertEqual(gates.classify_write("src/a.py", self.root, self.config), [])
+
+    def test_frozen_paths_resolve_from_the_working_directory(self):
+        found = gates.classify_command("rm a.csv", self.root, self.config,
+                                       self.root + "/data/test")
+        self.assertEqual([f.gate for f in found], ["FREEZE"])
+
+    def test_control_files_belong_to_the_owner(self):
+        for command in [
+            "echo '{}' > .mandatum/grants.json",
+            "python3 edit.py .mandatum/config.json",
+            "mandatum grant add 'git push origin main:main' --gate PUBLIC",
+            "mandatum grant revoke S-001",
+            "python3 - <<'EOF'\nopen('.mandatum/grants.json','w').write('{}')\nEOF",
+            "rm .mandatum/config.json",
+        ]:
+            with self.subTest(command=command):
+                self.assertIn("OWNER", self.gates_of(command))
+        for rel in (".mandatum/config.json", ".mandatum/grants.json"):
+            self.assertEqual([f.gate for f in gates.classify_write(rel, self.root, self.config)],
+                             ["OWNER"])
+        self.assertEqual(gates.classify_write(".mandatum/STATUS.md", self.root, self.config), [])
+
+    def test_charter_is_free_while_draft_and_owned_once_approved(self):
+        self.write(".mandatum/CHARTER.md", "# Charter\n\nStatus: draft\n")
+        self.assertEqual(gates.classify_write(".mandatum/CHARTER.md", self.root, self.config), [])
+        self.assertEqual(self.gates_of("echo x >> .mandatum/CHARTER.md"), [])
+        self.write(".mandatum/CHARTER.md", "# Charter\n\nStatus: approved (2026-01-01)\n")
+        self.assertEqual([f.gate for f in gates.classify_write(
+            ".mandatum/CHARTER.md", self.root, self.config)], ["OWNER"])
+        self.assertEqual(self.gates_of("echo x >> .mandatum/CHARTER.md"), ["OWNER"])
+        self.assertEqual(self.gates_of("cat .mandatum/CHARTER.md"), [])
+
+    def test_custom_rules(self):
+        self.config = self.cfg(custom=[
+            {"pattern": r"\bstripe\b", "gate": "SPEND", "reason": "touches billing"},
+            {"pattern": r"prod\.db", "gate": "DESTRUCTIVE", "reason": "production data",
+             "verdict": "deny"}])
+        self.assertEqual(self.gates_of("stripe charges create"), ["SPEND"])
+        self.assertEqual(self.verdict("sqlite3 prod.db 'select 1'"), "deny")
+
+    def test_unparseable_commands_do_not_crash(self):
+        for command in ["echo 'unterminated", "git push origin 'main", "", "   ", ";;", "(((",
+                        "git", "rm", "gh", "curl"]:
+            with self.subTest(command=command):
+                self.findings(command)
+        self.assertEqual(self.verdict("git push 'origin"), "deny")
+
+
+class ProtectedPaths(ProjectCase):
+    """Frozen entries and the mandate's own controls, reached the indirect ways."""
+
+    def setUp(self):
+        super().setUp()
+        self.config = self.cfg(frozen=["data/test/", "protocol.md", "results/final/*.csv"])
+        self.write(".mandatum/CHARTER.md", "# Charter\n\nStatus: approved (2026-01-01)\n")
+        self.write("data/test/labels.csv", "a\n")
+        self.write("data/train/a.csv", "a\n")
+        self.write("results/final/table.csv", "a\n")
+        self.write("results/final/old/notes.txt", "a\n")
+        self.write("results/final/old/t.csv", "a\n")
+        self.write("results/final/drafts/notes.txt", "a\n")
+        self.write("results/tmp/x.txt", "a\n")
+        self.write("src/a.py", "a = 1\n")
+        self.write("docs/guide.md", "a\n")
+        self.write("protocol.md", "a\n")
+
+    def gates_of(self, command, cwd=None):
+        found = gates.classify_command(command, self.root, self.config, cwd or self.root)
+        return sorted(set(f.gate for f in found))
+
+    def catches(self, cases):
+        for command, gate in cases.items():
+            with self.subTest(command=command):
+                self.assertIn(gate, self.gates_of(command))
+
+    def leaves_alone(self, commands):
+        for command in commands:
+            with self.subTest(command=command):
+                got = self.gates_of(command)
+                self.assertNotIn("FREEZE", got)
+                self.assertNotIn("OWNER", got)
+
+    def test_a_cd_earlier_on_the_line_moves_where_paths_resolve(self):
+        self.catches({
+            "cd .mandatum && echo '{}' > grants.json": "OWNER",
+            "cd .mandatum; echo '{}' > config.json": "OWNER",
+            "cd .mandatum && python3 edit.py CHARTER.md": "OWNER",
+            "cd data/test && rm labels.csv": "FREEZE",
+            "cd data && cd test && rm labels.csv": "FREEZE",
+            "cd data/test\nrm labels.csv": "FREEZE",
+            "pushd data/test && rm labels.csv && popd": "FREEZE",
+            "(cd data/test && rm labels.csv)": "FREEZE",
+            "cd src && echo x > ../protocol.md": "FREEZE",
+            "cd data/test && curl -O https://example.com/labels.csv": "FREEZE",
+            "bash -c 'cd data/test && rm labels.csv'": "FREEZE",
+            "cd data/test && bash -c 'rm labels.csv'": "FREEZE",
+        })
+        self.leaves_alone([
+            "cd src && rm labels.csv",
+            "cd docs && echo x > protocol.md",
+            "(cd data/test && ls) && rm labels.csv",
+            "cd data/test && cd ../.. && rm labels.csv",
+            "pushd data/test && popd && rm labels.csv",
+            "cd data/test && cat labels.csv",
+            "cd .mandatum && cat config.json",
+            "cd .mandatum && ls -la",
+            "cd data/train && rm a.csv",
+        ])
+
+    def test_the_hook_cwd_and_a_cd_combine(self):
+        self.assertEqual(self.gates_of("cd test && rm labels.csv", self.root + "/data"),
+                         ["FREEZE"])
+        self.assertEqual(self.gates_of("cd train && rm a.csv", self.root + "/data"), [])
+
+    def test_moving_or_deleting_a_directory_above_a_protected_path(self):
+        self.catches({
+            "mv .mandatum .m2": "OWNER",
+            "rm -rf .mandatum": "OWNER",
+            "git mv .mandatum state": "OWNER",
+            "mv data data_old": "FREEZE",
+            "rm -rf data": "FREEZE",
+            "rm -r results": "FREEZE",
+            "mv results/final archive": "FREEZE",
+            "rm -rf results/final/old": "FREEZE",
+            "git rm -r data": "FREEZE",
+            "rsync -a --delete fresh/ data/": "FREEZE",
+            "rm -rf dat*": "FREEZE",
+            "mv data/* archive/": "FREEZE",
+            "rm proto*.md": "FREEZE",
+            "rm -rf *": "FREEZE",
+            "rm -rf .": "OWNER",
+            "rm -rf %s" % self.root: "OWNER",
+            "cd data && rm -rf ../data": "FREEZE",
+        })
+        self.leaves_alone([
+            "mv notes.txt data",
+            "mv data/train data/train-v1",
+            "rm -rf datasets",
+            "rm -rf .mandatum-old",
+            "mv results/tmp old-results",
+            "rm -rf results/tmp",
+            "rm results/final/old/notes.txt",
+            "rm -rf results/final/drafts",
+            "mv results/final/drafts results/drafts",
+            "cp -r data backup",
+            "rm data/train/a.csv",
+            "rm data",
+            "ls data",
+            "du -sh data .mandatum",
+            "rm -rf ../elsewhere/data",
+            "mv src lib",
+        ])
+        self.assertNotIn("OWNER", self.gates_of("rm -rf *"))
+
+    def test_extracting_an_archive_into_a_directory_that_holds_a_protected_path(self):
+        self.catches({
+            "tar xzf a.tgz -C data": "FREEZE",
+            "tar -xf a.tar --directory results": "FREEZE",
+            "unzip a.zip -d results/final": "FREEZE",
+            "tar xzf a.tgz -C data/test": "FREEZE",
+            "unzip -o a.zip -d .mandatum": "OWNER",
+            "cd results && tar xf ../a.tar -C final": "FREEZE",
+        })
+        self.leaves_alone([
+            "tar xzf a.tgz -C src",
+            "unzip a.zip -d results/tmp",
+            "tar xzf a.tgz -C data/train",
+            "tar czf backup.tgz -C data .",
+            "tar czf backup.tgz -C data/test .",
+            "tar tzf a.tgz -C data",
+            "unzip -l a.zip -d data",
+            "tar xzf a.tgz -C .",
+            "tar xzf a.tgz",
+        ])
+
+    def test_paths_are_compared_without_regard_to_case(self):
+        self.catches({
+            "rm Protocol.md": "FREEZE",
+            "echo x > DATA/Test/a.csv": "FREEZE",
+            "echo '{}' > .mandatum/Config.json": "OWNER",
+            "python3 edit.py .Mandatum/GRANTS.json": "OWNER",
+            "echo x >> .mandatum/charter.md": "OWNER",
+            "mv Data old": "FREEZE",
+        })
+        for rel, gate in [("Protocol.md", "FREEZE"), ("DATA/TEST/new.csv", "FREEZE"),
+                          ("results/final/Table.CSV", "FREEZE"),
+                          (".mandatum/Config.json", "OWNER"), (".mandatum/GRANTS.JSON", "OWNER"),
+                          (".mandatum/charter.md", "OWNER")]:
+            with self.subTest(write=rel):
+                self.assertEqual([f.gate for f in gates.classify_write(
+                    rel, self.root, self.config)], [gate])
+        for rel in ("protocol.md.bak", "docs/Protocol.md", "data/tests/a.csv",
+                    ".mandatum/config.json.example", ".mandatum/STATUS.md"):
+            with self.subTest(write=rel):
+                self.assertEqual(gates.classify_write(rel, self.root, self.config), [])
+
+    def test_git_checkout_and_restore_of_a_protected_path(self):
+        self.catches({
+            "git checkout HEAD~1 protocol.md": "FREEZE",
+            "git checkout HEAD~1 -- protocol.md": "FREEZE",
+            "git checkout -- protocol.md": "FREEZE",
+            "git checkout protocol.md": "FREEZE",
+            "git checkout HEAD~1 .mandatum/config.json": "OWNER",
+            "git checkout HEAD~1 -- .mandatum/grants.json": "OWNER",
+            "git checkout HEAD~1 -- .mandatum": "OWNER",
+            "git checkout HEAD~1 -- data": "FREEZE",
+            "git checkout .": "OWNER",
+            "git restore protocol.md": "FREEZE",
+            "git restore --source HEAD~2 data/test/labels.csv": "FREEZE",
+            "git restore -s HEAD~2 -- data": "FREEZE",
+            "git restore --staged --worktree protocol.md": "FREEZE",
+            "git -C data checkout HEAD~1 -- test/labels.csv": "FREEZE",
+            "cd data && git checkout HEAD~1 -- test": "FREEZE",
+            "git checkout data": "FREEZE",
+        })
+        self.leaves_alone([
+            "git checkout main",
+            "git checkout -b protocol-update",
+            "git checkout feature/data",
+            "git restore --staged protocol.md",
+            "git checkout HEAD~1 -- src/a.py",
+            "git restore src/a.py",
+            "git restore --source HEAD~2 data/train/a.csv",
+            "git diff HEAD~1 -- protocol.md",
+            "git log --oneline -- protocol.md data/test",
+            "git add protocol.md",
+            "git -C src checkout HEAD~1 -- protocol.md",
+        ])
+
+    def test_output_flags_and_in_place_edits_are_writes(self):
+        self.catches({
+            "curl -o data/test/labels.csv https://example.com/l.csv": "FREEZE",
+            "curl -sSLo protocol.md https://example.com/p": "FREEZE",
+            "curl -sSLoprotocol.md https://example.com/p": "FREEZE",
+            "curl --output protocol.md https://example.com/p": "FREEZE",
+            "curl -o .mandatum/config.json https://example.com/c.json": "OWNER",
+            "wget -O protocol.md https://example.com/p": "FREEZE",
+            "wget -qO protocol.md https://example.com/p": "FREEZE",
+            "wget --output-document=protocol.md https://example.com/p": "FREEZE",
+            "wget -P data/test https://example.com/l.csv": "FREEZE",
+            "perl -pi -e s/a/b/ protocol.md": "FREEZE",
+            "perl -i.bak -pe s/a/b/ protocol.md": "FREEZE",
+            "perl -0pi -e s/a/b/ data/test/labels.csv": "FREEZE",
+            "ruby -pi -e 'gsub(/a/, \"b\")' protocol.md": "FREEZE",
+            "sed -i s/a/b/ protocol.md": "FREEZE",
+            "sed -i.bak s/a/b/ protocol.md": "FREEZE",
+            "sed -Ei s/a/b/ protocol.md": "FREEZE",
+            "sed -E -i '' s/a/b/ protocol.md": "FREEZE",
+            "sed --in-place=.bak s/a/b/ protocol.md": "FREEZE",
+            "gsed -i s/a/b/ protocol.md": "FREEZE",
+            "echo x >| protocol.md": "FREEZE",
+            "echo x &>> protocol.md": "FREEZE",
+            "echo x >& protocol.md": "FREEZE",
+            "python3 gen.py --out data/test/labels.csv": "FREEZE",
+            "python3 gen.py --output=data/test/labels.csv": "FREEZE",
+            "pandoc notes.md -o protocol.md": "FREEZE",
+            "sort -o protocol.md protocol.md": "FREEZE",
+            "dd if=/dev/zero of=protocol.md": "FREEZE",
+        })
+        self.leaves_alone([
+            "curl https://example.com/protocol.md",
+            "curl -s https://example.com/data/test/labels.csv | head",
+            "curl -o out.csv https://example.com/data/test/labels.csv",
+            "wget -O out.md https://example.com/protocol.md",
+            "perl -ne print protocol.md",
+            "perl -e 'print 1' protocol.md",
+            "perl -Ilib script.pl protocol.md",
+            "sed -n -e 1p protocol.md",
+            "sed -E -n '1,5p' protocol.md",
+            "sed -e s/i/j/ protocol.md",
+            "grep -o protocol.md docs/guide.md",
+            "python3 eval.py --data data/test/labels.csv",
+            "python3 eval.py --input protocol.md --out report.md",
+            "sort protocol.md",
+            "echo x > notes.md 2>&1",
+            "pandoc protocol.md -o protocol.pdf",
+        ])
+
+
+class Outward(ProjectCase):
+    """PUBLIC shapes that used to slip past, and their look-alikes."""
+
+    def setUp(self):
+        super().setUp()
+        self.config = state.load_config(self.root)[0]
+
+    def gates_of(self, command):
+        return sorted(set(f.gate for f in gates.classify_command(
+            command, self.root, self.config, self.root)))
+
+    def test_remote_copies_without_a_user_name(self):
+        for command in [
+            "scp out.csv myhost:/srv/",
+            "scp -r out myhost:backup/out",
+            "rsync -av out/ myhost:/srv/out/",
+            "rsync -av out/ deploy@myhost:/srv/out/",
+            "rsync -av out/ rsync://mirror.example.com/module/",
+            "scp out.csv scp://myhost/srv/out.csv",
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(self.gates_of(command), ["PUBLIC"])
+        for command in [
+            "scp C:/data/a.txt backup/",
+            "rsync -av C:/data/ D:/backup/",
+            "rsync -av ./a:b/ out/",
+            "rsync -av dir/a:b out/",
+            "rsync -av a/ b/",
+            "rsync -av --exclude='*.pyc' src/ /mnt/backup/src/",
+            "rsync -av https://example.com/x out/",
+            "cp out.csv myhost:/srv/",
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(self.gates_of(command), [])
+
+    def test_curl_short_flags_read_as_a_cluster(self):
+        for command in [
+            "curl -sX POST https://api.example.com/x",
+            "curl -fsSLX PUT https://api.example.com/x",
+            "curl -sXDELETE https://api.example.com/x/1",
+            "curl -X DELETE https://api.example.com/x/1",
+            "curl -X PATCH https://api.example.com/x/1",
+            "curl -sd a=b https://api.example.com/x",
+            "curl -sSF file=@a.txt https://api.example.com/x",
+            "curl -sT a.txt https://api.example.com/x",
+            "curl --request POST https://api.example.com/x",
+            "curl --request=POST https://api.example.com/x",
+            "http POST https://api.example.com/x a=b",
+            "http https://api.example.com/x a=b",
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(self.gates_of(command), ["PUBLIC"])
+        for command in [
+            "curl -sL https://example.com/x",
+            "curl -sS -o out.json https://api.example.com/x",
+            "curl -X GET https://api.example.com/x",
+            "curl -sX GET https://api.example.com/x",
+            "curl -sX POST http://localhost:8000/x",
+            "curl -sH 'Accept: application/json' https://api.example.com/x",
+            "curl -su user:pass https://api.example.com/x",
+            "curl -sA 'T-800 bot' https://api.example.com/x",
+            "http GET https://api.example.com/x",
+            "http https://api.example.com/x q==1",
+            "http https://api.example.com/x Accept:application/json",
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(self.gates_of(command), [])
+
+    def test_more_package_publishers(self):
+        for command in [
+            "poetry publish", "poetry publish --build", "uv publish", "uv publish dist/*",
+            "hatch publish", "pnpm publish", "yarn publish", "yarn npm publish",
+            "yarn workspace core npm publish --access public", "bun publish",
+            "gem push pkg-1.0.gem", "flit publish", "pdm publish",
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(self.gates_of(command), ["PUBLIC"])
+        for command in [
+            "poetry build", "poetry install", "poetry run pytest", "uv sync",
+            "uv pip install requests", "uv run python publish_notes.py", "hatch build",
+            "pnpm install", "yarn install", "yarn npm info left-pad", "bun install",
+            "gem install rake", "gem build pkg.gemspec", "flit build", "pdm install",
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(self.gates_of(command), [])
+
+    def test_gh_repository_flag_before_the_subcommand(self):
+        for command in [
+            "gh -R o/r pr create --title x",
+            "gh --repo o/r issue comment 3 --body hi",
+            "gh --repo=o/r release create v1 --notes x",
+            "gh pr create -R o/r --title x",
+            "gh pr -R o/r merge 3",
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(self.gates_of(command), ["PUBLIC"])
+        self.assertEqual(self.gates_of("gh -R o/r repo delete --yes"), ["DESTRUCTIVE"])
+        for command in [
+            "gh -R o/r pr view 3",
+            "gh --repo o/r issue list",
+            "gh pr list -R o/r",
+            "gh -R o/r api repos/o/r",
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(self.gates_of(command), [])
+
+
+class SafeDelete(ProjectCase):
+    """Which directory trees `rm -r` may remove without asking."""
+
+    def gates_of(self, command, cfg=None):
+        cfg = cfg or state.load_config(self.root)[0]
+        return sorted(set(f.gate for f in gates.classify_command(
+            command, self.root, cfg, self.root)))
+
+    def test_default_list_is_dependencies_and_caches_only(self):
+        for command in ["rm -rf build", "rm -rf out", "rm -rf results/out",
+                        "rm -rf coverage dist", "rm -rf node_modules build", "rm -rf src"]:
+            with self.subTest(command=command):
+                self.assertEqual(self.gates_of(command), ["DESTRUCTIVE"])
+        for command in ["rm -rf node_modules", "rm -rf dist target", "rm -rf .venv venv",
+                        "rm -rf src/__pycache__ .pytest_cache .mypy_cache .ruff_cache",
+                        "rm -rf web/.next web/node_modules", "rm -rf /tmp/scratch-dir",
+                        "rm -rf .tox htmlcov"]:
+            with self.subTest(command=command):
+                self.assertEqual(self.gates_of(command), [])
+
+    def test_the_project_can_replace_the_list(self):
+        cfg = self.cfg(safe_delete=["build", "out"])
+        self.assertEqual(self.gates_of("rm -rf build out", cfg), [])
+        self.assertEqual(self.gates_of("rm -rf web/build", cfg), [])
+        self.assertEqual(self.gates_of("rm -rf node_modules", cfg), ["DESTRUCTIVE"])
+        cfg = self.cfg(safe_delete=[])
+        self.assertEqual(self.gates_of("rm -rf dist", cfg), ["DESTRUCTIVE"])
+        self.assertEqual(self.gates_of("rm -rf /tmp/scratch-dir", cfg), [])
+
+    def test_the_temp_exemption_follows_the_real_location(self):
+        # these tests run in a project that itself lives under a temp directory
+        self.assertEqual(self.gates_of("rm -rf %s/src" % self.root), ["DESTRUCTIVE"])
+        self.assertEqual(self.gates_of("cd /tmp/scratch-dir && rm -rf work"), [])
+        self.assertEqual(self.gates_of("cd /tmp/scratch-dir && rm -rf %s/src" % self.root),
+                         ["DESTRUCTIVE"])
+        self.assertEqual(self.gates_of("cd src && rm -rf work"), ["DESTRUCTIVE"])
+
+
+class Decide(ProjectCase):
+    def decide(self, command, cfg=None):
+        cfg = cfg or state.load_config(self.root)[0]
+        return cli.decide(self.root, cfg, gates.classify_command(command, self.root, cfg), command)
+
+    def grant(self, **fields):
+        grants = state.load_grants(self.root)
+        base = {"id": "S-%03d" % (len(grants) + 1), "mode": "exact", "expires": None, "uses": None}
+        base.update(fields)
+        state.save_grants(self.root, grants + [base])
+
+    def test_reason_tells_the_model_what_to_do_next(self):
+        decision, reason = self.decide("git push origin main:main")
+        self.assertEqual(decision, "ask")
+        self.assertIn("G-PUBLIC", reason)
+        self.assertIn("do not rephrase", reason)
+        self.assertIn("mandatum gate PUBLIC", reason)
+
+    def test_gate_modes(self):
+        self.assertEqual(self.decide("npm publish", self.cfg(gates={"PUBLIC": "off"}))[0], "allow")
+        self.assertEqual(self.decide("npm publish", self.cfg(gates={"PUBLIC": "deny"}))[0], "deny")
+        # a gate switched off does not switch off the push rules
+        self.assertEqual(self.decide("git push", self.cfg(gates={"PUBLIC": "off"}))[0], "deny")
+
+    def test_allow_patterns_cover_asks_but_never_refusals(self):
+        cfg = self.cfg(allow=[r"^wrangler pages deploy ", r"^git push"])
+        self.assertEqual(self.decide("wrangler pages deploy dist", cfg)[0], "allow")
+        self.assertEqual(self.decide("git push origin main:main", cfg)[0], "allow")
+        self.assertEqual(self.decide("git push", cfg)[0], "deny")
+
+    def test_exact_grant_with_uses_is_spent(self):
+        self.grant(gate="PUBLIC", match="git push origin main:main", uses=1)
+        self.assertEqual(self.decide("git push  origin main:main")[0], "allow")
+        self.assertEqual(self.decide("git push origin main:main")[0], "ask")
+        self.assertEqual(state.load_grants(self.root)[0]["uses"], 0)
+
+    def test_grant_does_not_stretch(self):
+        self.grant(gate="PUBLIC", match="git push origin main:main")
+        self.assertEqual(self.decide("git push origin dev:dev")[0], "ask")
+        self.assertEqual(self.decide("git push --force origin main:main")[0], "ask")
+        self.assertEqual(self.decide("npm publish")[0], "ask")
+
+    def test_expired_grant_is_ignored(self):
+        self.grant(gate="PUBLIC", match="npm publish", expires="2000-01-01")
+        self.assertEqual(self.decide("npm publish")[0], "ask")
+        self.grant(gate="PUBLIC", match="npm publish", expires="2999-01-01")
+        self.assertEqual(self.decide("npm publish")[0], "allow")
+
+    def test_prefix_and_regex_grants(self):
+        self.grant(gate="PUBLIC", match="wrangler pages deploy", mode="prefix")
+        self.grant(gate="DESTRUCTIVE", match=r"^rm -rf results/tmp-\d+$", mode="regex")
+        self.assertEqual(self.decide("wrangler pages deploy dist --project-name x")[0], "allow")
+        self.assertEqual(self.decide("rm -rf results/tmp-12")[0], "allow")
+        self.assertEqual(self.decide("rm -rf results/final")[0], "ask")
+
+    def test_two_gates_need_two_grants_and_a_partial_match_costs_nothing(self):
+        self.grant(gate="PUBLIC", match="git push --force origin main:main", uses=1)
+        self.assertEqual(self.decide("git push --force origin main:main")[0], "ask")
+        self.assertEqual(state.load_grants(self.root)[0]["uses"], 1)
+        self.grant(gate="DESTRUCTIVE", match="git push --force origin main:main", uses=1)
+        self.assertEqual(self.decide("git push --force origin main:main")[0], "allow")
+        self.assertEqual([g["uses"] for g in state.load_grants(self.root)], [0, 0])
+
+    def test_dry_run_reports_without_spending(self):
+        self.grant(gate="PUBLIC", match="npm publish", uses=1)
+        out = self.run_cli("check", "npm", "publish")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertTrue(out.stdout.startswith("ALLOW"))
+        self.assertEqual(state.load_grants(self.root)[0]["uses"], 1)
+        out = self.run_cli("check", "git", "push")
+        self.assertEqual(out.returncode, 3)
+        self.assertTrue(out.stdout.startswith("DENY"))
+        out = self.run_cli("check", "ls")
+        self.assertEqual((out.returncode, out.stdout.strip()), (0, "ALLOW"))
+
+
+if __name__ == "__main__":
+    unittest.main()

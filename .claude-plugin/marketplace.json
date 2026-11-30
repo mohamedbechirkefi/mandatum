@@ -1,0 +1,17 @@
+{
+  "name": "mandatum",
+  "owner": {
+    "name": "Mohamed Bechir Kefi",
+    "url": "https://github.com/mohamedbechirkefi"
+  },
+  "metadata": {
+    "description": "Mandatum: owner gates and durable project state for Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "mandatum",
+      "source": "./",
+      "description": "Claude Code asks before anything you cannot undo and resumes any project with one word: hook-enforced owner gates, project state on disk, verification and release checks."
+    }
+  ]
+}
