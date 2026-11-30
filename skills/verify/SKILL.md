@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Prove that work is done before saying so - run the check, read its own result line, try to break the claim, trace every number to its source, and state plainly what was not verified. Use before claiming a task, fix, phase or release is complete, before closing a phase, before committing, whenever the user asks "is it done", "does it work", "are you sure", "check this", "review this", and whenever a subagent reports success.
+description: Prove that work is done before saying so - run the check, read its own result line, try to break the claim, trace every number to its source, and state plainly what was not verified. Use before claiming a task, fix, phase or release is complete, before closing a phase, before committing, whenever the user asks "is it done", "does it work", "are you sure", "check this", and whenever a subagent reports success. To review a change or a whole repository, use /mandatum:review or /mandatum:audit.
 ---
 
 # Verify

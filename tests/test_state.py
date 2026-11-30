@@ -111,6 +111,23 @@ class Records(ProjectCase):
         off = self.cfg(brief={"map_chars": 0})
         self.assertNotIn("Project map", state.brief(self.root, off))
 
+    def test_debt_collects_shortcut_comments_into_a_ledger(self):
+        self.write("a.py", "def pay(x):\n    # shortcut: single currency; revisit abroad\n    return x\n")
+        self.write("b.js", "const r = 3; // SHORTCUT: fixed retry count\n/* shortcut: no paging */\n")
+        self.write("c.html", "<p>x</p><!-- shortcut: copy not final -->\n")
+        self.write("notes.txt", "this is not a shortcut: just prose\n")
+        git(self.root, "add", "-A")
+        out = self.run_cli("debt")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("4 `shortcut:` comments found.", out.stdout)
+        ledger = open(state.path(self.root, "DEBT.md"), encoding="utf-8").read()
+        for item in ("`a.py:2` | single currency; revisit abroad", "`b.js:1` | fixed retry count",
+                     "`b.js:2` | no paging", "`c.html:1` | copy not final"):
+            self.assertIn(item, ledger)
+        self.assertNotIn("just prose", ledger)
+        other = self.run_cli("debt", "hack")
+        self.assertIn("0 `hack:` comments found.", other.stdout)
+
     def test_handoff_in_one_call(self):
         out = self.run_cli("handoff", "Added --format json; 3 new tests pass.")
         self.assertEqual(out.returncode, 0, out.stderr)

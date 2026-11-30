@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import __version__, gates, release, state, trace
+from . import __version__, debt, gates, release, state, trace
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEMPLATES = os.path.join(PLUGIN_ROOT, "templates")
@@ -354,6 +354,21 @@ def _gate_hook_answers(python):
         shutil.rmtree(tmp, True)
 
 
+def cmd_debt(args):
+    in_project = state.find_root() is not None
+    root, cfg, _ = anywhere()
+    word = args.word or cfg.get("debt", {}).get("word") or "shortcut"
+    items = debt.collect(root, word)
+    for f, n, text in items:
+        print("%s:%d: %s" % (f, n, text))
+    print("%d `%s:` comment%s found." % (len(items), word, "" if len(items) == 1 else "s"))
+    if in_project:
+        p = state.path(root, "DEBT.md")
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(debt.render(items, word, state.today()))
+        print("Ledger written to %s." % os.path.relpath(p))
+
+
 def cmd_doctor(args):
     problems = []
     root = state.find_root()
@@ -479,6 +494,9 @@ def build_parser():
     p = sub.add_parser("prose", help="flag banned phrases in documents")
     p.add_argument("files", nargs="+")
     p.set_defaults(fn=cmd_prose)
+    p = sub.add_parser("debt", help="collect `shortcut:` comments into .mandatum/DEBT.md")
+    p.add_argument("word", nargs="?", help="the marker word, if not `shortcut`")
+    p.set_defaults(fn=cmd_debt)
     sub.add_parser("doctor", help="report the setup").set_defaults(fn=cmd_doctor)
     return ap
 

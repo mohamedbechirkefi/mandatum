@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 from mandatum_lib import __version__, cli  # noqa: E402
 
 SKILLS = ["start", "continue", "phase", "build", "verify", "decide", "release", "design",
-          "report", "closeout", "grant"]
+          "report", "closeout", "grant", "review", "audit"]
 MAX_BYTES = 12000
 
 

@@ -219,13 +219,15 @@ git-ignored.
 | `/mandatum:start` | Size the work, interview briefly, assess the idea, write the charter and phase map |
 | `/mandatum:continue` | Resume from the status file and advance the next unblocked phase |
 | `/mandatum:phase` | Write one phase's plan: tasks with acceptance checks, exit criteria that can fail |
-| `/mandatum:build` | Implement: expectation before output, pin before changing, safe delegation, debugging |
+| `/mandatum:build` | Implement: write only what the task needs, expectation before output, pin before changing, safe delegation, debugging |
 | `/mandatum:verify` | Prove "done": fresh run, the check's own verdict, an attempt to refute, traced numbers |
 | `/mandatum:decide` | Record decisions, file gate requests, batch questions onto one decision sheet |
 | `/mandatum:release` | Scan what is tracked, check identity and licence, push one named ref, read it back |
 | `/mandatum:design` | Hold an interface to a design plan, measured screenshots and your verdict |
 | `/mandatum:report` | Write documents whose numbers and claims trace to evidence |
 | `/mandatum:closeout` | End a session: journal, decisions, status, handoff |
+| `/mandatum:review` | Review a change like the person paged when it breaks: read past the diff, rank what to fix |
+| `/mandatum:audit` | Audit a whole repository: map it, go deep where the map points, one verdict on what to fix first |
 | `/mandatum:grant` | Owner only: standing approvals for a gate |
 
 One agent ships with it: `refuter`, a reviewer with fresh context and no edit tools,
@@ -250,6 +252,7 @@ The plugin puts `mandatum` on the PATH of Claude's shell. It also runs on its ow
 | `mandatum release-check` | Scan tracked files for addresses, home paths, secrets, env files; check the tree, and the branch and commit identity when you have set them |
 | `mandatum prose <files>` | Count banned phrases |
 | `mandatum grant add\|list\|revoke` | Standing approvals (gated) |
+| `mandatum debt [word]` | Collect `shortcut:` comments into `.mandatum/DEBT.md`, so deliberate shortcuts get revisited |
 | `mandatum doctor` | Report the setup |
 
 `trace`, `release-check` and `prose` each end in a single PASS or FAIL line and a
@@ -334,6 +337,18 @@ out; Mandatum is about how a project is governed across sessions, with enforceme
 the irreversible parts. A dated, item-by-item comparison, including what Superpowers
 does better, is in [docs/COMPARISON.md](docs/COMPARISON.md). They can be installed
 together.
+
+## Credits
+
+Two open source projects shaped 0.2.0. Their ideas are rewritten here in Mandatum's own
+words and code; nothing of theirs is copied.
+
+- [Ponytail](https://github.com/dietrichgebert/ponytail) (MIT): the ladder of questions
+  before writing code in `/mandatum:build`, the review that reads past the diff, the
+  ranked repository audit, and the `shortcut:` ledger.
+- [Graphify](https://github.com/Graphify-Labs/graphify) (Apache-2.0): the code knowledge
+  graph with every connection marked as read from the source or inferred. When Graphify
+  is installed, the skills point to it for the languages and documents it covers better.
 
 ## Contributing
 
