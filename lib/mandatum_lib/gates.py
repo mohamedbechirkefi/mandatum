@@ -11,6 +11,7 @@ import fnmatch
 import os
 import re
 import shlex
+import subprocess
 
 GATES = ("FREEZE", "SPEND", "PUBLIC", "RIGHTS", "CONTACT", "DESTRUCTIVE", "OWNER")
 
@@ -24,8 +25,34 @@ GATE_TITLES = {
     "OWNER": "changing the mandate's own controls",
 }
 
-WRAPPERS = {"sudo", "command", "env", "time", "nohup", "exec", "builtin", "do", "then",
-            "else", "elif", "{", "!", "if", "nice", "caffeinate"}
+WRAPPERS = {"sudo", "doas", "command", "env", "time", "nohup", "exec", "builtin", "do", "then",
+            "else", "elif", "{", "!", "if", "nice", "caffeinate", "timeout", "gtimeout",
+            "stdbuf", "arch", "ionice", "chrt", "taskset", "unbuffer", "flock"}
+# Options of a wrapper that take a value, so the value is not read as the command. The
+# first word after `timeout`, `chrt`, `taskset` and `flock` is theirs too (a duration, a
+# priority, a CPU mask, a lock file).
+WRAPPER_VALUED = {
+    "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "--user", "--group",
+             "--host", "--prompt", "--chdir", "--role", "--type", "--other-user"},
+    "doas": {"-u", "-C"},
+    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+    "nice": {"-n", "--adjustment"},
+    "timeout": {"-s", "--signal", "-k", "--kill-after"},
+    "gtimeout": {"-s", "--signal", "-k", "--kill-after"},
+    "stdbuf": {"-i", "-o", "-e"},
+    "ionice": {"-c", "-n", "-p", "--class", "--classdata"},
+    "flock": {"-w", "--wait", "--timeout", "-E", "--conflict-exit-code"},
+    "caffeinate": {"-t", "-w"},
+}
+WRAPPER_FIRST_ARG = {"timeout", "gtimeout", "chrt", "taskset", "flock"}
+# Tools that run another command after `--`: secret injectors and the like.
+DASH_RUNNERS = {"op", "doppler", "dotenv", "dotenvx", "infisical", "aws-vault", "envchain",
+                "with-contenv", "teller", "chamber", "sops"}
+# `<tool> run|exec <command>`: environment managers that run a command in their environment.
+ENV_RUNNERS = {("poetry", "run"), ("pipenv", "run"), ("hatch", "run"), ("pdm", "run"),
+               ("rye", "run"), ("bundle", "exec"), ("conda", "run"), ("mamba", "run"),
+               ("micromamba", "run"), ("pixi", "run"), ("direnv", "exec"), ("nix", "develop"),
+               ("devbox", "run"), ("mise", "exec"), ("asdf", "exec")}
 LOOP_WORDS = {"for", "while", "until", "xargs", "parallel"}
 TRIVIAL = {"cd", "echo", "true", ":", "pwd", "printf", "export", "set", "pushd", "popd",
            "done", "fi", "esac", "}"}
@@ -41,7 +68,7 @@ READ_ONLY = {
 PASSIVE = (READ_ONLY | TRIVIAL | {"sleep", "date", "tr", "sed", "awk"}) - {"git", "open", "code",
                                                                           "mandatum"}
 GIT_PASSIVE = {"status", "log", "rev-parse", "diff", "show", "ls-remote", "describe",
-               "rev-list", "ls-files", "cat-file"}
+               "rev-list", "ls-files", "cat-file", "fetch"}
 INTERPRETERS = {"python", "python3", "node", "ruby", "perl", "deno", "bun", "php"}
 INLINE_PUSH = re.compile(r"\bgit\b['\", ]+push\b")
 INLINE_DELETE = re.compile(r"\brmtree\b|\brm\s+-[a-zA-Z]*[rR]|recursive\s*:\s*true")
@@ -68,16 +95,23 @@ DEFAULT_SPEND = [
     r"\bgcloud\s+compute\s+instances\s+create\b",
     r"\bmodal\s+(run|deploy)\b",
     r"\bsbatch\b",
+    r"\b(tofu|terragrunt)\s+(run-all\s+)?apply\b",
+    r"\bsky\s+(launch|jobs\s+launch|serve\s+up)\b",
+    r"\brunpodctl\s+create\b",
+    r"\bvastai\s+create\s+instance\b",
+    r"\breplicate\s+(run|deployments\s+create)\b",
+    r"\baz\s+vm\s+create\b",
 ]
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n.*?\n[ \t]*\2[ \t]*(?=\n|$)",
-                     re.DOTALL)
+HEREDOC_OPEN = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 SQL_DROP = re.compile(r"\b(drop\s+(table|database|schema|index|view)|truncate\s+table|"
                       r"delete\s+from|dropDatabase\s*\(|flush(all|db))\b", re.IGNORECASE)
 # `host:path` as scp and rsync read it: a colon before any slash. A single letter before
 # the colon is a Windows drive, and `scheme://` is a URL, so neither counts.
 REMOTE_PATH = re.compile(r"^(?:[\w.-]+@)?[\w.-]{2,}:(?!//)")
 REMOTE_URL = re.compile(r"^(?:rsync|scp|sftp|ssh)://", re.I)
-URL = re.compile(r"https?://([^/\s:'\"]+)")
+URL = re.compile(r"https?://(\[[^\]\s]*\]|[^/\s:'\"]+)")
+LOCAL_BARE = re.compile(r"^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(/\S*)?$", re.I)
+HOSTISH = re.compile(r"^[\w.\-\[\]:]+(/\S*)?$")
 REDIRECT_OUT = (">", ">>", "&>", "&>>", ">|", ">&")
 REDIRECTS = REDIRECT_OUT + ("<&",)
 OUTPUT_FLAGS = ("-o", "--output", "--out", "--outfile", "--out-file", "--output-file",
@@ -111,17 +145,81 @@ class Finding:
                 "verdict": self.verdict}
 
 
-def heredoc_bodies(command):
-    """The text between each heredoc's opening line and its terminator."""
-    out = []
-    for m in HEREDOC.finditer(command):
-        body = m.group(0).split("\n", 1)[1]
-        out.append(body.rsplit("\n", 1)[0] if "\n" in body else "")
+_HEREDOC_CACHE = {}
+
+
+def _heredocs(command):
+    """(start, end, body) for each heredoc: from `<<WORD` to the end of its terminator
+    line. The terminator is the first later line that holds WORD alone, with at least one
+    line of body before it. Linear in the length of the command: each line's text is
+    indexed once, so many `<<` (shift operators in inline code) stay cheap."""
+    hit = _HEREDOC_CACHE.get(command)
+    if hit is not None:
+        return hit
+    starts, pos = [], 0
+    for line in command.split("\n"):
+        starts.append(pos)
+        pos += len(line) + 1
+    lines = command.split("\n")
+    index = {}
+    for n, line in enumerate(lines):
+        key = line.strip(" \t")
+        if key and re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", key):
+            index.setdefault(key, []).append(n)
+    import bisect
+    out, after = [], 0
+    for m in HEREDOC_OPEN.finditer(command):
+        if m.start() < after:
+            continue
+        word = m.group(2)
+        cands = index.get(word)
+        if not cands:
+            continue
+        open_line = bisect.bisect_right(starts, m.start()) - 1
+        k = bisect.bisect_left(cands, open_line + 2)
+        if k == len(cands):
+            continue
+        term = cands[k]
+        end = starts[term] + len(lines[term])
+        out.append((m.start(), end, "\n".join(lines[open_line + 1:term])))
+        after = end
+    if len(_HEREDOC_CACHE) > 64:
+        _HEREDOC_CACHE.clear()
+    _HEREDOC_CACHE[command] = out
     return out
 
 
+def heredoc_bodies(command):
+    """The text between each heredoc's opening line and its terminator."""
+    return [body for _, _, body in _heredocs(command)]
+
+
+def _without_heredocs(command):
+    """The command with each heredoc removed from its `<<` to its terminator line."""
+    out, last = [], 0
+    for start, end, _ in _heredocs(command):
+        out.append(command[last:start])
+        last = end
+    out.append(command[last:])
+    return "".join(out)
+
+
+_TOKEN_CACHE = {}
+MAX_COMMAND = 200_000   # characters; a longer command is put to the owner unread
+
+
 def _tokens(command):
-    command = HEREDOC.sub("", command)
+    hit = _TOKEN_CACHE.get(command)
+    if hit is None:
+        hit = _tokenise(command)
+        if len(_TOKEN_CACHE) > 64:
+            _TOKEN_CACHE.clear()
+        _TOKEN_CACHE[command] = hit
+    return list(hit)
+
+
+def _tokenise(command):
+    command = _without_heredocs(command)
     command = command.replace("\\\n", " ").replace("\n", " ; ")
     try:
         lex = shlex.shlex(command, posix=True, punctuation_chars=True)
@@ -171,14 +269,45 @@ def _strip_version(name):
     return name
 
 
+def _strip_wrapper(out):
+    """Remove one wrapper word with its own options. Returns False when out[0] is not one."""
+    w = out[0]
+    if w not in WRAPPERS:
+        return False
+    out.pop(0)
+    valued = WRAPPER_VALUED.get(w, set())
+    while out and out[0].startswith("-") and out[0] != "--":
+        flag = out.pop(0)
+        if w == "env" and flag in ("-S", "--split-string") and out:
+            try:
+                out[:1] = shlex.split(out[0])
+            except ValueError:
+                out.pop(0)
+            continue
+        if flag in valued and out:
+            out.pop(0)
+        elif w == "nice" and re.match(r"^-\d+$", flag):
+            continue
+    if out and out[0] == "--":
+        out.pop(0)
+    if w in WRAPPER_FIRST_ARG and out:
+        out.pop(0)
+    if w == "env":
+        while out and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", out[0]):
+            out.pop(0)
+    return True
+
+
 def normalise(seg):
     """Strip env assignments, wrappers and package runners. Returns (cmd, args, looped)."""
     out = [t for t in seg]
     looped = False
     while out:
         t = out[0]
-        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t) or t in WRAPPERS:
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
             out.pop(0)
+        elif t in WRAPPERS:
+            _strip_wrapper(out)
         elif t in LOOP_WORDS:
             looped = True
             out.pop(0)
@@ -189,6 +318,14 @@ def normalise(seg):
                         out.pop(0)
             else:
                 return "", [], True  # "for x in ..." header: the body is another segment
+        elif os.path.basename(t) in DASH_RUNNERS and "--" in out[1:]:
+            out = out[out.index("--", 1) + 1:]
+        elif len(out) > 1 and (os.path.basename(t), out[1]) in ENV_RUNNERS:
+            out = out[2:]
+            while out and out[0].startswith("-") and out[0] != "--":
+                out.pop(0)
+            if out and out[0] == "--":
+                out.pop(0)
         else:
             break
     if not out:
@@ -208,7 +345,82 @@ def normalise(seg):
         return "", [], looped
     if out[0] in INTERPRETERS | SHELLS and len(out) > 1 and os.path.basename(out[1]) == "mandatum":
         out.pop(0)
-    return _strip_version(out[0]), out[1:], looped
+    name = _strip_version(out[0])
+    if name in ("mandatum_lib.cli", "mandatum_lib"):
+        name = "mandatum"
+    return name, out[1:], looped
+
+
+def _git_out(base, *args):
+    """Output of a read-only git command, or None. Never fetches, never takes a lock."""
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+    try:
+        run = subprocess.run(["git", "-C", base] + list(args), capture_output=True, text=True,
+                             timeout=2, env=env)
+    except Exception:  # no git, no subprocess (the browser playground), or too slow
+        return None
+    return run.stdout.strip() if run.returncode == 0 else None
+
+
+def _subject(text, width=60):
+    return text if len(text) <= width else text[:width - 3].rstrip() + "..."
+
+
+def push_detail(base, remote, refspecs, forced=False):
+    """What a single named push would publish, read from the local repository: the commit
+    each source names, where it goes, and the commits the remote does not have as of the
+    last fetch. Shown in the owner's question so the approval covers what will actually
+    happen. Empty when it cannot be worked out; nothing is ever fetched."""
+    if not refspecs or _git_out(base, "rev-parse", "--is-inside-work-tree") != "true":
+        return ""
+    parts = []
+    for spec in refspecs[:3]:
+        src, _, dst = spec.lstrip("+").partition(":")
+        dst = dst or src
+        if not src:
+            continue
+        head = _git_out(base, "log", "-1", "--format=%h %s", src + "^{commit}", "--")
+        if not head:
+            continue
+        sha, _, subj = head.partition(" ")
+        short = dst[len("refs/heads/"):] if dst.startswith("refs/heads/") else dst
+        line = "`%s` at %s (\"%s\") to `%s/%s`" % (src, sha, _subject(subj), remote, short)
+        if dst.startswith("refs/tags/") or _git_out(base, "show-ref", "--verify", "-q",
+                                                     "refs/tags/" + src) is not None:
+            tag = dst[len("refs/tags/"):] if dst.startswith("refs/tags/") else dst
+            parts.append("tag `%s` at %s (\"%s\") to `%s`" % (tag, sha, _subject(subj), remote))
+            continue
+        tracking = "refs/remotes/%s/%s" % (remote, short)
+        if _git_out(base, "rev-parse", "--verify", "-q", tracking) is None:
+            total = _git_out(base, "rev-list", "--count", src)
+            line += ", a branch this clone has not seen on `%s`%s" % (
+                remote, " (%s commits in its history)" % total if total else "")
+        else:
+            new = _git_out(base, "log", "--format=%h %s", "-n", "6", tracking + ".." + src, "--")
+            count = _git_out(base, "rev-list", "--count", tracking + ".." + src)
+            if new is None or count is None:
+                parts.append(line)
+                continue
+            if count == "0":
+                line += ", nothing `%s/%s` does not already have as of the last fetch" % (
+                    remote, short)
+            else:
+                shown = new.splitlines()[:5]
+                line += ", %s commit%s not on `%s/%s` as of the last fetch: %s" % (
+                    count, "" if count == "1" else "s", remote, short,
+                    "; ".join(_subject(c, 50) for c in shown))
+                if int(count) > len(shown):
+                    line += "; and %d more" % (int(count) - len(shown))
+            if _git_out(base, "merge-base", "--is-ancestor", tracking, src) is None:
+                line += ". It does not contain `%s/%s` as last fetched, so %s" % (
+                    remote, short, "the force push overwrites commits on the remote" if forced
+                    else "the remote will refuse it unless it is forced")
+        parts.append(line)
+    if not parts:
+        return ""
+    current = _git_out(base, "symbolic-ref", "--short", "-q", "HEAD")
+    return "Would publish: %s. Checked-out branch: %s" % (
+        "; ".join(parts), "`%s`" % current if current else "none (detached HEAD)")
 
 
 def _git_sub(args):
@@ -258,12 +470,27 @@ def _check_git(args, cfg, ctx):
                                  "a force push overwrites history on the remote"))
         if "--delete" in flags or "-d" in flags or any(r.startswith(":") for r in refspecs):
             found.append(Finding("DESTRUCTIVE", "remote-ref-delete", "deletes a ref on the remote"))
-        found.append(Finding("PUBLIC", "git-push", "pushes commits to a remote"))
+        reason = "pushes commits to a remote"
+        if not any(f.verdict == "deny" for f in found) and not bulk and len(pos) >= 2:
+            forced = any(f.rule == "force-push" for f in found)
+            detail = push_detail(_git_base(args, ctx.get("here") or "."), pos[0], refspecs, forced)
+            if detail:
+                reason += ". " + detail
+        found.append(Finding("PUBLIC", "git-push", reason))
+    elif sub in ("lfs", "subtree") and _positional(rest)[:1] == ["push"]:
+        found.append(Finding("PUBLIC", "git-%s-push" % sub, "pushes to a remote"))
+    elif sub == "annex" and _positional(rest)[:1] in (["copy"], ["move"], ["sync"]) and (
+            "--to" in rest or any(a.startswith("--to=") for a in rest) or
+            _positional(rest)[:1] == ["sync"]):
+        found.append(Finding("PUBLIC", "git-annex-send", "sends annexed content to a remote"))
+    elif sub == "send-email":
+        found.append(Finding("CONTACT", "git-send-email", "sends e-mail"))
     elif sub == "reset" and "--hard" in rest:
         found.append(Finding("DESTRUCTIVE", "git-reset-hard", "discards uncommitted work"))
     elif sub == "clean" and any(a.startswith("-") and "f" in a for a in rest):
         found.append(Finding("DESTRUCTIVE", "git-clean", "deletes untracked files"))
-    elif sub == "checkout" and ("--" in rest or "." in rest):
+    elif sub == "checkout" and ("--" in rest or "." in rest or _checkout_names_paths(
+            rest, _git_base(args, ctx.get("here") or "."))):
         found.append(Finding("DESTRUCTIVE", "git-checkout-paths", "overwrites working-tree files"))
     elif sub in ("checkout", "switch") and any(
             a in ("-f", "--force", "--discard-changes") for a in rest):
@@ -281,8 +508,14 @@ def _check_git(args, cfg, ctx):
         found.append(Finding("DESTRUCTIVE", "git-restore", "overwrites working-tree files"))
     elif sub == "stash" and rest[:1] and rest[0] in ("drop", "clear"):
         found.append(Finding("DESTRUCTIVE", "git-stash-drop", "deletes stashed work"))
-    elif sub == "branch" and "-D" in rest:
-        found.append(Finding("DESTRUCTIVE", "git-branch-delete", "force-deletes a branch"))
+    elif sub == "branch" and _branch_flags(rest):
+        found.append(Finding("DESTRUCTIVE", "git-branch-delete", _branch_flags(rest)))
+    elif sub == "tag" and any(a in ("-d", "--delete") or re.match(r"^-[a-zA-Z]*d", a) and
+                              not a.startswith("--") for a in rest):
+        found.append(Finding("DESTRUCTIVE", "git-tag-delete", "deletes a tag"))
+    elif sub == "tag" and any(a in ("-f", "--force") or re.match(r"^-[a-zA-Z]*f", a) and
+                              not a.startswith("--") for a in rest):
+        found.append(Finding("DESTRUCTIVE", "git-tag-force", "moves an existing tag"))
     elif sub in ("filter-branch", "filter-repo"):
         found.append(Finding("DESTRUCTIVE", "git-history-rewrite", "rewrites history"))
     return found
@@ -297,7 +530,49 @@ GH_WRITE = {
     "workflow": {"run", "enable", "disable"},
     "secret": {"set", "delete"},
     "variable": {"set", "delete"},
+    "run": {"cancel", "rerun", "delete"},
+    "label": {"create", "edit", "delete", "clone"},
+    "cache": {"delete"},
+    "ssh-key": {"add", "delete"},
+    "gpg-key": {"add", "delete"},
+    "project": {"create", "edit", "delete", "close", "copy", "item-add", "item-create",
+                "item-delete", "item-edit", "item-archive", "link", "unlink"},
 }
+GH_WRITE["issue"] |= {"transfer", "pin", "unpin", "lock", "unlock", "develop"}
+GH_WRITE["pr"] |= {"lock", "unlock"}
+GH_WRITE["release"] |= {"delete-asset"}
+
+
+def _short_letters(args):
+    return set("".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--")))
+
+
+def _branch_flags(rest):
+    """Why a `git branch` call loses work, or "": a forced delete, or a forced rename or
+    copy over a branch that may exist."""
+    letters, longs = _short_letters(rest), set(a for a in rest if a.startswith("--"))
+    force = "f" in letters or "--force" in longs
+    if "D" in letters or (("d" in letters or "--delete" in longs) and force):
+        return "force-deletes a branch"
+    if "M" in letters or "C" in letters or (
+            ("m" in letters or "--move" in longs or "c" in letters or "--copy" in longs) and force):
+        return "renames or copies over a branch, replacing it if it exists"
+    return ""
+
+
+def _checkout_names_paths(rest, base):
+    """True when `git checkout` is given names that are files on disk and not refs: it
+    then overwrites their uncommitted changes, with or without `--`."""
+    if any(a in ("-b", "-B", "--orphan", "--detach", "-t", "--track") for a in rest):
+        return False
+    words = [a for a in _command_words(rest) if not a.startswith("-")]
+    for i, w in enumerate(words):
+        if not os.path.lexists(_full(w, base)):
+            continue
+        if i == 0 and _git_out(base, "rev-parse", "--verify", "-q", w + "^{commit}"):
+            continue  # a branch or commit that is also a file name: git takes the ref
+        return True
+    return False
 
 
 def _gh_args(args):
@@ -318,8 +593,12 @@ def _gh_args(args):
 def _check_gh(args):
     args = _gh_args(args)
     pos = _positional(args)
+    if pos[:2] == ["repo", "deploy-key"] and pos[2:3] in (["add"], ["delete"]):
+        return [Finding("DESTRUCTIVE" if pos[2] == "delete" else "PUBLIC", "gh-repo-deploy-key",
+                        "changes something on GitHub (`gh repo deploy-key %s`)" % pos[2])]
     if len(pos) >= 2 and pos[1] in GH_WRITE.get(pos[0], ()):
-        gate = "DESTRUCTIVE" if pos[1] == "delete" else "PUBLIC"
+        gate = "DESTRUCTIVE" if pos[1].startswith("delete") or pos[1] == "item-delete" \
+            else "PUBLIC"
         return [Finding(gate, "gh-%s-%s" % (pos[0], pos[1]),
                         "changes something on GitHub (`gh %s %s`)" % (pos[0], pos[1]))]
     if pos[:1] == ["api"]:
@@ -405,6 +684,13 @@ def _check_fetch(cmd, args):
     hosts = URL.findall(" ".join(args))
     if hosts and all(_local(h) for h in hosts):
         return []
+    if not hosts:
+        # A URL written without a scheme: `curl -d x localhost:3000/api`.
+        cands = [w for w in _positional(args) if HOSTISH.match(w) and (
+            "." in w.split("/")[0] or ":" in w.split("/")[0] or
+            w.split("/")[0].lower() == "localhost")]
+        if cands and all(LOCAL_BARE.match(w) for w in cands):
+            return []
     return [Finding("PUBLIC", "http-send",
                     "sends data to an external service, or changes something there")]
 
@@ -470,9 +756,82 @@ def _fetch_outputs(cmd, args):
     return [o for o in out if o != "-"]
 
 
+CLOUD_DELETE = re.compile(r"^(delete|terminate|destroy|remove|deregister|purge|reset|"
+                          r"disable-|detach-|revoke|cancel|rm$|rb$|undelete)")
+CLOUD_WRITE = re.compile(r"^(put|create|update|deploy|publish|upload|import|invoke|start|run-|"
+                         r"modify|attach|associate|register|tag-|untag|enable|copy|restore|"
+                         r"set-|add-|replace|reboot|stop|send|batch-write|execute|apply|push|"
+                         r"release|rollback|scale|restart|swap|submit|sync|mv$|cp$|set$|add$|"
+                         r"patch$|resize|promote|failover)")
+CLOUD_SAFE_GROUPS = {"configure", "config", "login", "logout", "auth", "account", "sts",
+                     "help", "version", "init", "components", "info", "feedback", "survey",
+                     "interactive", "find", "extension", "upgrade", "bicep"}
+SEND_OPS = {("ses", "send-email"), ("ses", "send-raw-email"), ("ses", "send-templated-email"),
+            ("sesv2", "send-email"), ("sesv2", "send-bulk-email"), ("sns", "publish"),
+            ("pinpoint", "send-messages")}
+
+
+def _check_cloud(cmd, pos):
+    """aws, gcloud, az, gsutil: judged by the operation's verb, so that any service is
+    covered. Reads (describe, list, get, show, ls) pass."""
+    if not pos or pos[0] in CLOUD_SAFE_GROUPS:
+        return []
+    if cmd == "aws":
+        if len(pos) < 2:
+            return []
+        if (pos[0], pos[1]) in SEND_OPS:
+            return [Finding("CONTACT", "aws-%s-%s" % (pos[0], pos[1]),
+                            "sends e-mail or notifications to people")]
+        if pos[0] == "s3":
+            return []   # handled with its own rules
+        verbs = [pos[1]]
+    elif cmd == "gsutil":
+        if pos[0] in ("rm", "rb") or pos[0] == "rsync" and any(p == "-d" for p in pos):
+            return [Finding("DESTRUCTIVE", "gsutil-%s" % pos[0], "deletes objects in a bucket")]
+        if pos[0] in ("cp", "mv", "rsync") and pos[-1].startswith("gs://"):
+            return [Finding("PUBLIC", "gsutil-%s" % pos[0], "uploads to Cloud Storage")]
+        return []
+    else:   # gcloud and az name the verb after one or more group words
+        verbs = [p for p in pos[:5] if not p.startswith("gs://")]
+        if cmd == "gcloud" and pos[:2] in (["storage", "cp"], ["storage", "mv"],
+                                           ["storage", "rsync"]):
+            return [] if not pos[-1].startswith("gs://") else [
+                Finding("PUBLIC", "gcloud-storage", "uploads to Cloud Storage")]
+    for v in verbs:
+        if CLOUD_DELETE.match(v):
+            return [Finding("DESTRUCTIVE", "%s-%s" % (cmd, v),
+                            "deletes or stops cloud resources (`%s ... %s`)" % (cmd, v))]
+    for v in verbs:
+        if CLOUD_WRITE.match(v):
+            return [Finding("PUBLIC", "%s-%s" % (cmd, v),
+                            "creates or changes cloud resources (`%s ... %s`)" % (cmd, v))]
+    return []
+
+
+PKG_OPTS_VALUED = {"-w", "--workspace", "--filter", "-F", "-C", "--dir", "--prefix", "--cwd",
+                   "--context", "-H", "--host", "-c", "--config", "-l", "--log-level",
+                   "-n", "--namespace", "--kubeconfig", "--cluster", "--user", "-s", "--server",
+                   "--kube-context", "--registry", "--otp", "--tag", "--access"}
+
+
+def _subcommand(args):
+    """The first positional word, skipping global options and the values they take."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith("-"):
+            i += 2 if a in PKG_OPTS_VALUED else 1
+        elif _is_operator(a):
+            return ""
+        else:
+            return a
+    return ""
+
+
 def _check_publish(cmd, args):
     pos = _positional(args)
-    first = pos[0] if pos else ""
+    first = _subcommand(args) if cmd in ("npm", "pnpm", "yarn", "bun", "docker", "podman",
+                                         "kubectl", "helm", "oc") else (pos[0] if pos else "")
     if cmd == "gh":
         return _check_gh(args)
     if cmd in ("curl", "wget"):
@@ -492,22 +851,91 @@ def _check_publish(cmd, args):
         hit = "publishes a crate"
     elif cmd == "gem" and first == "push":
         hit = "publishes a gem"
-    elif cmd == "docker" and (first == "push" or "--push" in args):
+    elif cmd in ("docker", "podman", "buildah", "nerdctl") and (
+            first == "push" or "--push" in args or pos[:2] in (["image", "push"],
+                                                                ["compose", "push"],
+                                                                ["manifest", "push"])):
         hit = "pushes an image"
+    elif cmd == "docker-compose" and first == "push":
+        hit = "pushes an image"
+    elif cmd == "changeset" and first == "publish" or cmd == "lerna" and first == "publish":
+        hit = "publishes packages"
+    elif cmd in ("semantic-release", "np", "release-it", "goreleaser") and \
+            "--dry-run" not in args and "--snapshot" not in args:
+        hit = "makes and publishes a release"
+    elif cmd in ("mvn", "mvnw") and "deploy" in pos:
+        hit = "publishes artifacts"
+    elif cmd in ("gradle", "gradlew") and any(p == "publish" or p.startswith("publish")
+                                             and p.endswith(("Repository", "Publication"))
+                                             or p in ("uploadArchives", "publishPlugins")
+                                             for p in pos):
+        hit = "publishes artifacts"
+    elif cmd == "dotnet" and pos[:2] == ["nuget", "push"]:
+        hit = "publishes a package"
+    elif cmd in ("dart", "flutter") and pos[:2] == ["pub", "publish"]:
+        hit = "publishes a package"
+    elif cmd in ("vsce", "ovsx") and first == "publish":
+        hit = "publishes an extension"
+    elif cmd == "pod" and pos[:2] == ["trunk", "push"]:
+        hit = "publishes a pod"
+    elif cmd == "mix" and first == "hex.publish" or cmd == "hex" and first == "publish":
+        hit = "publishes a package"
+    elif cmd in ("huggingface-cli", "hf") and first in ("upload", "upload-large-folder") or \
+            cmd in ("huggingface-cli", "hf") and pos[:2] in (["repo", "create"],):
+        hit = "uploads to the Hugging Face Hub"
+    elif cmd == "kaggle" and (pos[:2] in (["competitions", "submit"], ["c", "submit"],
+                                          ["datasets", "create"], ["datasets", "version"],
+                                          ["d", "create"], ["d", "version"], ["kernels", "push"],
+                                          ["k", "push"], ["models", "create"])
+                              or pos[:3] in (["models", "instances", "create"],
+                                             ["models", "instances", "versions"])):
+        hit = "uploads to Kaggle"
+    elif cmd == "dvc" and first == "push":
+        hit = "uploads data to a remote"
+    elif cmd == "wandb" and first in ("sync", "artifact") and (first == "sync" or "put" in pos):
+        hit = "uploads runs or artifacts to Weights & Biases"
+    elif cmd in ("cdk", "sam", "serverless", "sls") and first in ("deploy",):
+        hit = "deploys a cloud stack"
+    elif cmd in ("cdk", "sam", "serverless", "sls") and first in ("destroy", "delete", "remove"):
+        return [Finding("DESTRUCTIVE", "%s-%s" % (cmd, first), "destroys a cloud stack")]
+    elif cmd in ("tofu", "terragrunt") and "destroy" in pos[:2]:
+        return [Finding("DESTRUCTIVE", "%s-destroy" % cmd, "destroys infrastructure")]
+    elif cmd == "pulumi" and first == "destroy":
+        return [Finding("DESTRUCTIVE", "pulumi-destroy", "destroys infrastructure")]
+    elif cmd == "railway" and first in ("up", "deploy", "redeploy"):
+        hit = "deploys to Railway"
+    elif cmd == "heroku" and (first.startswith(("container:push", "container:release",
+                                                "releases:rollback")) or first == "deploy"):
+        hit = "deploys to Heroku"
+    elif cmd == "heroku" and first.startswith(("apps:destroy", "pg:reset", "addons:destroy")):
+        return [Finding("DESTRUCTIVE", "heroku-destroy", "destroys a Heroku app or its data")]
+    elif cmd == "surge" and "teardown" not in pos:
+        hit = "publishes a site"
+    elif cmd in ("aws", "gcloud", "az", "gsutil") and _check_cloud(cmd, pos):
+        return _check_cloud(cmd, pos)
     elif cmd == "wrangler" and any(p in ("deploy", "publish") for p in pos[:3]):
         hit = "deploys to Cloudflare"
-    elif cmd == "vercel" and (not pos or first in ("deploy", "promote", "alias") or "--prod" in args):
+    elif cmd == "vercel" and (not pos or first in ("deploy", "promote", "alias", "redeploy",
+                                                    "rollback") or "--prod" in args):
         hit = "deploys to Vercel"
-    elif cmd in ("netlify", "firebase", "fly", "flyctl", "railway") and "deploy" in pos[:2]:
+    elif cmd in ("netlify", "firebase", "fly", "flyctl") and any(
+            "deploy" in p.split(":") for p in pos[:2]):
         hit = "deploys a site or service"
+    elif cmd == "vercel" and first in ("rm", "remove", "env") and (first != "env" or pos[1:2]
+                                                                   in (["rm"], ["remove"])):
+        return [Finding("DESTRUCTIVE", "vercel-%s" % first, "removes a Vercel deployment or setting")]
     elif cmd == "gcloud" and "deploy" in pos:
         hit = "deploys to Google Cloud"
     elif cmd == "aws" and pos[:1] == ["s3"] and len(pos) > 1 and pos[1] in ("cp", "sync", "mv") \
             and pos[-1].startswith("s3://"):
         hit = "uploads to S3"
-    elif cmd == "kubectl" and first in ("apply", "delete", "rollout", "scale", "replace"):
+    elif cmd in ("kubectl", "oc") and first in ("apply", "delete", "rollout", "scale", "replace",
+                                                 "create", "patch", "edit", "set", "drain",
+                                                 "cordon", "label", "annotate", "expose",
+                                                 "autoscale", "run", "taint"):
         hit = "changes a cluster"
-    elif cmd == "helm" and first in ("install", "upgrade", "uninstall", "rollback"):
+    elif cmd == "helm" and first in ("install", "upgrade", "uninstall", "rollback", "delete",
+                                     "push"):
         hit = "changes a cluster"
     elif cmd in ("scp", "rsync", "sftp") and any(
             REMOTE_PATH.match(p) or REMOTE_URL.match(p) for p in pos):
@@ -697,6 +1125,32 @@ CONTROL_MENTION = re.compile(r"\.mandatum/(?:grants|config)\.json", re.I)
 CHARTER = ".mandatum/CHARTER.md"
 
 
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SETTINGS_NAMES = ("settings.json", "settings.local.json")
+
+
+def hook_control(full, root):
+    """Why a path controls whether this hook runs at all, or None: Claude Code's settings
+    files (they can switch hooks off), the installed plugins, and this plugin's own files."""
+    home = os.path.join(os.path.expanduser("~"), ".claude")
+    cands = {os.path.normpath(full)}
+    try:
+        cands.add(os.path.realpath(full))
+    except (OSError, ValueError):
+        pass
+    for f in cands:
+        low = f.casefold()
+        for base in (os.path.join(root, ".claude"), home):
+            if any(low == os.path.join(base, n).casefold() for n in SETTINGS_NAMES) or \
+                    low == base.casefold().rstrip("/"):
+                return "is a Claude Code settings file, which can switch hooks off"
+        for top in (PLUGIN_ROOT, os.path.join(home, "plugins")):
+            t = top.casefold().rstrip("/")
+            if low == t or low.startswith(t + "/") or t.startswith(low.rstrip("/") + "/"):
+                return "holds the installed plugins, Mandatum included"
+    return None
+
+
 def charter_approved(root):
     try:
         with open(os.path.join(root, CHARTER), encoding="utf-8") as fh:
@@ -716,6 +1170,17 @@ def classify_write(path, root, cfg, cwd=None):
     low = rel.casefold()
     found = []
     g = _matches_any(rel, cfg.get("frozen", []))
+    if not g:
+        try:
+            real = os.path.relpath(os.path.realpath(_full(path, cwd or root)),
+                                   os.path.realpath(root))
+        except (OSError, ValueError):
+            real = rel
+        if real != rel:
+            g = _matches_any(real, cfg.get("frozen", []))
+            low = real.casefold() if g or real.casefold() in (
+                n.casefold() for n in CONTROL_FILES + (CHARTER,)) else low
+            rel = real if g else rel
     if g:
         found.append(Finding("FREEZE", "frozen-write",
                              "`%s` is frozen (matches `%s`). Changing a frozen artifact starts "
@@ -724,6 +1189,9 @@ def classify_write(path, root, cfg, cwd=None):
         if low == name.casefold() and os.path.exists(os.path.join(root, name)):
             found.append(Finding("OWNER", "control-file",
                                  "`%s` controls the gates themselves" % name))
+    why = hook_control(_full(path, cwd or root), root)
+    if why:
+        found.append(Finding("OWNER", "hook-control", "`%s` %s" % (path, why)))
     if low == CHARTER.casefold() and charter_approved(root):
         found.append(Finding("OWNER", "charter-edit",
                              "the charter is approved. It changes only by a dated amendment "
@@ -826,12 +1294,28 @@ def _targets(seg, cmd, args, here, in_place):
         if seg[i - 1] in REDIRECT_OUT and not _is_operator(seg[i]):
             taken.add(i)
             if not seg[i].isdigit() and seg[i] != "-":
-                out.append((seg[i], "write", here))
+                out.append((seg[i], "append" if seg[i - 1] in (">>", "&>>") else "clobber",
+                            here))
         if seg[i] in REDIRECTS + ("<", "<<<") and seg[i - 1].isdigit():
             taken.add(i - 1)  # a file-descriptor number, not a path
     if cmd == "git":
         base = _git_base(args, here)
+        sub, rest = _git_sub(args)
+        if sub in ("apply", "am") and not any(a in ("--check", "--stat", "--numstat",
+                                                     "--summary", "--abort", "--show-current-patch")
+                                               for a in rest):
+            out += _patched(_command_words(rest), seg, base)
         return out + [(p, kind, base) for p, kind in _git_targets(args)]
+    fmt = _formatted(cmd, args)
+    if fmt is not None:
+        out += [(p, "format", here) for p in fmt]
+    if cmd == "patch":
+        words_p = [a for a in _command_words(args) if not a.startswith("-")]
+        named = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-i", "--input")]
+        if words_p and not named:
+            out += [(words_p[0], "write", here)]
+        else:
+            out += _patched(named, seg, here)
     words = [a for i, a in enumerate(args)
              if off + i not in taken and not a.startswith("-") and not _is_operator(a)]
     flags = [a for a in args if a.startswith("-")]
@@ -856,9 +1340,115 @@ def _targets(seg, cmd, args, here, in_place):
         out += [(w, "move", here) for w in words[-1:]]
     elif cmd in ("cp", "rsync", "install", "ln"):
         out += [(w, "write", here) for w in words[-1:]]
+        return out  # the other words are read, not written
     elif cmd in WRITERS:
         out += [(w, "write", here) for w in words]
     return out + [(w, "name", here) for w in words]
+
+
+FORMATTERS = {
+    # command: (flags that make it write, flags that keep it read-only, writes by default)
+    "prettier": ({"--write", "-w"}, set(), False),
+    "black": (set(), {"--check", "--diff"}, True),
+    "isort": (set(), {"--check", "--check-only", "-c", "--diff"}, True),
+    "autopep8": ({"-i", "--in-place"}, set(), False),
+    "autoflake": ({"-i", "--in-place"}, set(), False),
+    "yapf": ({"-i", "--in-place"}, set(), False),
+    "gofmt": ({"-w"}, set(), False),
+    "goimports": ({"-w"}, set(), False),
+    "clang-format": ({"-i"}, set(), False),
+    "rustfmt": (set(), {"--check"}, True),
+    "eslint": ({"--fix"}, set(), False),
+    "stylelint": ({"--fix"}, set(), False),
+    "markdownlint": ({"--fix"}, set(), False),
+    "markdownlint-cli2": ({"--fix"}, set(), False),
+    "dprint": (set(), {"check"}, False),
+    "shfmt": ({"-w", "--write"}, set(), False),
+}
+
+
+def _formatted(cmd, args):
+    """The paths a code formatter or fixer rewrites, or None when it rewrites nothing.
+    "." stands for everything under the working directory."""
+    words = [a for a in _command_words(args) if not a.startswith("-")]
+    flags = set(a.split("=", 1)[0] for a in args if a.startswith("-"))
+    if cmd == "ruff":
+        if words[:1] == ["format"] and not flags & {"--check", "--diff"}:
+            return words[1:] or ["."]
+        if words[:1] == ["check"] and flags & {"--fix", "--unsafe-fixes"}:
+            return words[1:] or ["."]
+        return None
+    if cmd == "cargo" and words[:1] in (["fmt"], ["fix"], ["clippy"]) and (
+            words[0] != "clippy" or "--fix" in flags) and "--check" not in flags:
+        return ["."]
+    if cmd == "biome" and words[:1] in (["format"], ["check"], ["lint"]) and (
+            flags & {"--write", "--apply", "--fix"}):
+        return words[1:] or ["."]
+    if cmd == "dprint":
+        return ["."] if words[:1] == ["fmt"] else None
+    spec = FORMATTERS.get(cmd)
+    if not spec:
+        return None
+    writes, reads, default = spec
+    if flags & reads or not (default or flags & writes or set(words) & writes):
+        return None
+    return [w for w in words if w not in writes] or ["."]
+
+
+def _diff_paths(text):
+    out = []
+    for line in text.split("\n"):
+        if line.startswith(("+++ ", "--- ")):
+            p = line[4:].split("\t")[0].strip()
+            if p == "/dev/null" or not p:
+                continue
+            if p[:2] in ("a/", "b/"):
+                p = p[2:]
+            if p not in out:
+                out.append(p)
+    return out
+
+
+def _patched(names, seg, base):
+    """The files a patch would change, read from the patch files named or redirected in.
+    An unreadable patch counts as touching the whole tree."""
+    files = list(names)
+    for i in range(1, len(seg)):
+        if seg[i - 1] == "<":
+            files.append(seg[i])
+    if not files:
+        return [(".", "format", base)]
+    out = []
+    for f in files:
+        try:
+            with open(_full(f, base), encoding="utf-8", errors="replace") as fh:
+                text = fh.read(2_000_000)
+        except OSError:
+            return [(".", "format", base)]
+        out += [(p, "write", base) for p in _diff_paths(text)]
+    return out
+
+
+RECORDS = (".mandatum/STATUS.md", ".mandatum/DECISIONS.md", ".mandatum/HANDOFFS.md",
+           ".mandatum/INCIDENTS.md", ".mandatum/CLAIMS.md", ".mandatum/CHARTER.md",
+           ".mandatum/journal", ".mandatum/phases", ".mandatum/sheets")
+RECORD_WRITERS = {"rm", "mv", "truncate", "shred", "unlink", "cp", "install", "ln", "dd", "rsync"}
+
+
+def _relation_any(full, root, entries):
+    """_relation, also tried on the paths with symbolic links resolved, so a link or a
+    second spelling of the same directory (/tmp and /private/tmp) reaches the same entry."""
+    first = _relation(full, root, entries)
+    if first[0] or not entries:
+        return first
+    try:
+        rfull, rroot = os.path.realpath(full), os.path.realpath(root)
+    except (OSError, ValueError):
+        return first
+    if (rfull, rroot) == (full, root):
+        return first
+    second = _relation(rfull, rroot, entries)
+    return second if second[0] else first
 
 
 def _check_paths(seg, cmd, args, root, cfg, here):
@@ -876,17 +1466,20 @@ def _check_paths(seg, cmd, args, root, cfg, here):
         full = _full(path, base)
         if kind == "maybe":
             kind = "move" if path == "." or os.path.lexists(full) else "write"
+        # A formatter run on a directory rewrites what it holds, frozen files included.
+        fkind = "move" if kind == "format" else kind
+        ckind = "write" if kind == "format" else kind
         # Unpacking into a directory can replace what it holds. The project root itself
         # is left out: it holds everything, and every unpack there would ask.
         where = _relation(full, root, [])[2]
         into = kind == "into" and where not in (".", "..") and not where.startswith("../")
         if kind != "name":
-            how, g, rel = _relation(full, root, frozen)
+            how, g, rel = _relation_any(full, root, frozen)
             if how == "hit":
                 found.append(Finding("FREEZE", "frozen-touch",
                                      "the command can change `%s`, which is frozen (matches `%s`)"
                                      % (rel, g)))
-            elif how == "above" and kind == "move":
+            elif how == "above" and fkind == "move":
                 found.append(Finding("FREEZE", "frozen-touch",
                                      "the command can move, delete or overwrite `%s`, which "
                                      "holds frozen `%s`" % (rel, g)))
@@ -894,12 +1487,24 @@ def _check_paths(seg, cmd, args, root, cfg, here):
                 found.append(Finding("FREEZE", "frozen-touch",
                                      "the command unpacks an archive into `%s`, which holds "
                                      "frozen `%s`" % (rel, g)))
-        how, g, rel = _relation(full, root, control)
-        if how == "hit" and (kind != "name" or not read_only):
+        if kind != "name" or not read_only:
+            why = hook_control(full, root)
+            if why:
+                found.append(Finding("OWNER", "hook-control",
+                                     "the command can change `%s`, which %s" % (path, why)))
+        if kind in ("clobber", "move") or (kind == "write" and cmd in RECORD_WRITERS):
+            rec = _relation(full, root, [])[2]
+            if any(rec == r or rec.startswith(r + "/") or (r + "/").startswith(rec + "/")
+                   and kind == "move" for r in RECORDS):
+                found.append(Finding("DESTRUCTIVE", "mandatum-record",
+                                     "the command can delete or overwrite `%s`, part of the "
+                                     "project's own record" % rec))
+        how, g, rel = _relation_any(full, root, control)
+        if how == "hit" and (ckind != "name" or not read_only):
             what = "is the approved charter" if g == CHARTER else "controls the gates"
             found.append(Finding("OWNER", "control-file",
                                  "the command can change `%s`, which %s" % (rel, what)))
-        elif how == "above" and kind == "move":
+        elif how == "above" and ckind == "move":
             found.append(Finding("OWNER", "control-file",
                                  "the command can move, delete or overwrite `%s`, which holds "
                                  "the files that control the gates" % rel))
@@ -927,6 +1532,8 @@ MANDATUM_READS = ("doctor", "status", "check", "trace", "prose", "release-check"
 def is_passive(command):
     """True when every part of a command only reads: nothing is written, moved, sent or
     run. Used when the configuration cannot be read and nothing else can be trusted."""
+    if len(command) > MAX_COMMAND:
+        return False
     for seg in split_segments(command):
         cmd, args, _ = normalise(seg)
         if not cmd:
@@ -973,6 +1580,26 @@ def _moved(cmd, args, here, stack):
     return (os.path.expanduser("~") if target is None else _full(target, here)), stack
 
 
+def _check_claude(args):
+    """Claude Code's own command line: switching plugins off, or a session that skips the
+    permission checks and with them this hook's questions."""
+    pos = _positional(args)
+    if pos[:1] == ["plugin"] and len(pos) > 1 and pos[1] in (
+            "disable", "uninstall", "remove", "rm"):
+        return [Finding("OWNER", "claude-plugin-off",
+                        "disables or removes a Claude Code plugin, which can remove these gates")]
+    if pos[:2] == ["plugin", "marketplace"] and pos[2:3] in (["remove"], ["rm"]):
+        return [Finding("OWNER", "claude-plugin-off", "removes a plugin marketplace")]
+    joined = " ".join(args)
+    if "--dangerously-skip-permissions" in args or re.search(
+            r"--permission-mode[ =]bypassPermissions", joined) or "--allow-dangerously-skip-permissions" in args:
+        return [Finding("OWNER", "claude-bypass",
+                        "starts a Claude Code session that skips permission checks")]
+    if pos[:2] == ["config", "set"] or pos[:2] == ["config", "add"]:
+        return [Finding("OWNER", "claude-config", "changes Claude Code's settings")]
+    return []
+
+
 def _ssh_remote(args):
     """The command an ssh invocation runs on the other machine, or ""."""
     i = 0
@@ -987,6 +1614,11 @@ def _ssh_remote(args):
 
 def classify_command(command, root, cfg, cwd=None, _depth=0):
     """Findings for a shell command."""
+    if len(command) > MAX_COMMAND:
+        return [Finding("OWNER", "too-long",
+                        "the command is %d characters long, too long to check in the time a "
+                        "hook has. Write long content with the file tools, then run a short "
+                        "command" % len(command))]
     found = []
     parts = _split(command)
     segs = [seg for _, seg in parts]
@@ -1023,6 +1655,11 @@ def classify_command(command, root, cfg, cwd=None, _depth=0):
         if cmd == "eval" and _depth < 3:
             found += classify_command(" ".join(args), root, cfg, here, _depth + 1)
             continue
+        if cmd in ("kubectl", "oc", "docker", "podman") and "exec" in args and "--" in args \
+                and _depth < 3:
+            inner = args[args.index("--") + 1:]
+            found += classify_command(_join(inner), root, cfg, here, _depth + 1)
+            continue
         if cmd == "ssh" and _depth < 3:
             remote = _ssh_remote(args)
             if remote:
@@ -1039,9 +1676,11 @@ def classify_command(command, root, cfg, cwd=None, _depth=0):
                 found.append(Finding("DESTRUCTIVE", "inline-delete",
                                      "inline code that deletes a directory tree"))
         ctx = {"looped": looped or looped_any,
-               "others": any(i != idx for i in active)}
+               "others": any(i != idx for i in active), "here": here}
         if cmd == "git":
             found += _check_git(args, cfg, ctx)
+        if cmd == "claude":
+            found += _check_claude(args)
         if cmd == "mandatum" and _positional(args)[:2] in (["grant", "add"], ["grant", "revoke"]):
             found.append(Finding("OWNER", "grant", "changes the standing approvals for a gate"))
         found += _check_publish(cmd, args)
@@ -1053,8 +1692,15 @@ def classify_command(command, root, cfg, cwd=None, _depth=0):
                              "this session did not start"))
     # A script body (heredoc, python -c) can write a control file without naming it as an
     # argument, so a mention anywhere in a command that is not plainly read-only counts.
+    def copies_from(cmd, args):
+        """A copy that only reads a control file: it is named, but not as the destination."""
+        words = [a for a in _command_words(args) if not a.startswith("-")]
+        return cmd in ("cp", "rsync", "install", "scp") and len(words) >= 2 and \
+            not CONTROL_MENTION.search(words[-1])
     if CONTROL_MENTION.search(command) and any(
-            c and c not in READ_ONLY and c not in TRIVIAL for c, _, _ in norm):
+            c and c not in READ_ONLY and c not in TRIVIAL and not copies_from(c, a)
+            for c, a, _ in norm) and not (
+            len(norm) == 1 and copies_from(norm[0][0], norm[0][1]) and not heredoc_bodies(command)):
         found.append(Finding("OWNER", "control-file",
                              "the command mentions a file that controls the gates and is not "
                              "read-only"))
@@ -1081,6 +1727,31 @@ def classify_command(command, root, cfg, cwd=None, _depth=0):
             seen.add(key)
             unique.append(f)
     return unique
+
+
+def _join(seg):
+    return " ".join(t if _is_operator(t) else shlex.quote(t) for t in seg)
+
+
+def gated_parts(command, root, cfg):
+    """The top-level parts of a command that reach a live gate on their own, as
+    (text, gates). An allow rule or a standing grant must cover each of them, so a rule
+    written for one command does not let through what is chained after it. None when the
+    command cannot be judged part by part (a heredoc fed to a shell beside other parts)."""
+    if len(command) > MAX_COMMAND:
+        return None
+    parts = _split(command)
+    if len(parts) > 1 and heredoc_bodies(command):
+        return None
+    modes = cfg.get("gates", {})
+    out = []
+    for _, seg in parts:
+        text = _join(seg)
+        live = sorted(set(f.gate for f in classify_command(text, root, cfg, root)
+                          if modes.get(f.gate, "ask") != "off"))
+        if live:
+            out.append((text, live))
+    return out
 
 
 def allowed_by_config(command, cfg):

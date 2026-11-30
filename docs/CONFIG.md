@@ -67,6 +67,13 @@ something and pushes inside loops are refused regardless of this setting. A push
 commands that only read (`cd`, `echo`, `git status`) is not a chain in this sense: it
 asks like any push.
 
+The question for a push that reaches the PUBLIC gate says what it would publish. The hook
+reads it from the local repository, without fetching: the commit each source names, its
+destination, the commits the remote does not have as of the last fetch, whether the
+remote would need a force push to take it, and the branch that is checked out. The hook
+sees a command before any of it runs, so this is the state at the moment of the question,
+which is why a push must run as its own command.
+
 ## frozen
 
 Paths that must not change without your word: a held-out test set, a registered
@@ -88,10 +95,18 @@ or into a directory that holds a frozen path, asks as well; unpacking into the p
 root does not. A `cd` earlier on the same command line is followed, and paths are
 compared without regard to letter case.
 
+Code formatters and fixers that rewrite files in place (`prettier --write`, `black`,
+`ruff format`, `ruff check --fix`, `eslint --fix`, `gofmt -w`, `cargo fmt` and others)
+reach FREEZE when they are run on a frozen path or on a directory that holds one. A patch
+(`patch`, `git apply`, `git am`) reaches it when the patch file changes a frozen path;
+the hook reads the patch to find out, and a patch it cannot read counts as touching
+everything. A symbolic link to a frozen path, and a second spelling of the same
+directory (`/tmp` and `/private/tmp` on macOS), are resolved for the file tools and for
+the paths a command names.
+
 It is a pattern match on the command text, not a watch on the file. A script that opens
-the file itself (`python3 -c "open('protocol.md', 'w')"`), a path built from a variable,
-and a symbolic link that points at the path are not seen. The README lists the known
-limits.
+the file itself (`python3 -c "open('protocol.md', 'w')"`) and a path built from a
+variable are not seen. The README lists the known limits.
 
 ## allow
 
@@ -105,6 +120,12 @@ rules, `custom` rules with `"verdict": "deny"`) are not affected by `allow`.
 
 Without this entry, `gh issue comment 12 --body done` asks at the PUBLIC gate; with it,
 the command passes. Requests to `localhost` never reach a gate, so they need no entry.
+
+A rule covers a command part by part. When a command chains several parts that each
+reach a gate (`gh issue comment 12 --body done && rm -rf build`), every one of them must
+match a rule, or the command asks: a rule written for one command does not let through
+what is chained after it. A heredoc fed to a shell beside other parts is never covered
+by a rule, because its contents cannot be judged part by part.
 
 ## custom
 
@@ -227,6 +248,9 @@ hand. Each grant names a gate, the command text it matches (`exact`, `prefix` or
 `regex`), and optionally an expiry date and a number of uses. `mandatum grant list`
 shows each grant with its id; `mandatum grant revoke` takes the id or the exact command
 text.
+
+Grants cover a command part by part, like allow rules: in a chain, every part that
+reaches a gate needs a grant of its own, and each one used is spent.
 
 `mandatum check <command>` prints what the hook would decide for a shell command, by
 the same code path, without running anything or spending a use.

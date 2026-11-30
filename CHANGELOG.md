@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.1.1 (2026-11-30)
+
+- The question for a single named push now says what it would publish, read from the
+  local repository without fetching: the commit each source names and its subject, the
+  destination, the commits the remote does not have as of the last fetch (up to five
+  listed), whether the push is a fast-forward, and the checked-out branch. Tags and
+  force pushes are described too. When git cannot answer, the question is unchanged.
+- Allow rules and standing grants cover a command part by part. Before, a rule or a
+  prefix grant for one command also let through anything chained after it.
+- Wrappers no longer hide a command: `timeout`, `nice -n`, `sudo -u`, `env -i`, `stdbuf`
+  and others with their options, secret runners that run a command after `--` (`op run`,
+  `doppler run`, `dotenv`, `infisical run`) and environment runners (`poetry run`,
+  `pipenv run`, `bundle exec` and others).
+- The hook protects itself: writing Claude Code's settings files, changing installed
+  plugins or this plugin's files, `claude plugin disable` or `uninstall`, and starting a
+  session that skips permission checks reach the OWNER gate.
+- A command with many `<<` (shift operators in inline code) no longer slows the hook
+  towards its time limit, and a command over 200,000 characters is put to the owner
+  without being read.
+- More publishing and deploying commands are recognised: monorepo forms (`pnpm --filter
+  x publish`, `npm -w x publish`), `changeset`, `lerna`, `semantic-release`, `np`,
+  `docker compose push`, `docker image push`, `podman push`; `kubectl` and `helm` with
+  options before the subcommand, and the command run by `kubectl exec ... --`; the
+  `aws`, `gcloud`, `az` and `gsutil` command lines judged by their verb; `cdk`, `sam`,
+  `serverless`, `tofu`, `terragrunt`, `pulumi destroy`, `railway`, `heroku`, `surge`;
+  paid compute (`sky launch`, `vastai`, `replicate run`); Hugging Face, Kaggle, `dvc
+  push`, `wandb sync`; Maven, Gradle, NuGet, pub, VS Code extensions, CocoaPods, Hex;
+  `git lfs push`, `git subtree push`, `git annex copy --to`, and `git send-email`
+  (CONTACT); more `gh` subcommands that change things (`run cancel`, `run rerun`,
+  `label`, `issue transfer`, `release delete-asset`, `cache delete` and others).
+- Formatters and fixers that rewrite files, and patches, reach FREEZE when they touch a
+  frozen path. Symbolic links to frozen paths are resolved.
+- Every spelling of a git discard asks: `git checkout <file>` without `--`, `git branch
+  --delete --force`, `-Df`, `-M`, and deleting or moving a tag.
+- Deleting or overwriting the project's own record (`.mandatum/STATUS.md`,
+  `DECISIONS.md`, the journal and the other records) asks at DESTRUCTIVE. Appending does
+  not.
+- `release-check` reads the commits about to be published, so a secret committed and
+  removed later is still reported, and it recognises Hugging Face, Stripe, npm, GitLab
+  and PyPI tokens and Slack webhooks.
+- Fewer false alarms: copying a control file elsewhere, a request to `[::1]` or to
+  `localhost:3000` written without a scheme, and `git fetch` before a push.
+
 ## 0.1.0 (2026-11-30)
 
 First public release.

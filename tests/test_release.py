@@ -175,5 +175,34 @@ class ReleaseWithoutGit(ProjectCase):
         self.assertTrue(any("not a git repository" in w for w in rep["warns"]))
 
 
+class ReleaseHistory(ProjectCase):
+    def commit(self, message="work"):
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", message)
+
+    def test_a_secret_removed_later_is_still_reported(self):
+        self.write("LICENSE", "MIT\n")
+        self.write("keys.py", 'KEY = "%s"\n' % ("AKIA" + "ABCDEFGHIJKLMNOP"))
+        self.commit("add")
+        git(self.root, "rm", "-q", "keys.py")
+        self.commit("remove")
+        fails = release.run(self.root, state.load_config(self.root)[0])["fails"]
+        self.assertTrue(any("keys.py" in f and "AWS access key" in f and "history" in f
+                            for f in fails), fails)
+
+    def test_more_token_formats(self):
+        self.write("LICENSE", "MIT\n")
+        self.write("cfg.py", "\n".join([
+            'a = "%s"' % ("hf_" + "abcdefghijklmnopqrstuvwxyz0123456"),
+            'b = "%s"' % ("sk_live_" + "abcdefghijklmnopqrstuvwx"),
+            'c = "%s"' % ("npm_" + "abcdefghijklmnopqrstuvwxyz0123456789"),
+            'd = "%s"' % ("glpat-" + "abcdefghijklmnopqrstu")]) + "\n")
+        self.commit()
+        fails = release.run(self.root, state.load_config(self.root)[0])["fails"]
+        for kind in ("Hugging Face token", "Stripe live key", "npm token", "GitLab token"):
+            self.assertTrue(any("cfg.py" in f and kind in f for f in fails), (kind, fails))
+        self.assertFalse(any("history" in f for f in fails), fails)
+
+
 if __name__ == "__main__":
     unittest.main()
