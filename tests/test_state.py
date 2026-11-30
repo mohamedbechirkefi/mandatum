@@ -98,6 +98,56 @@ class Records(ProjectCase):
                    state.read(p).replace("(write the new handoff here)", "CLI done."))
         self.assertEqual(state.rotate_handoff(self.root), "H-002")
 
+    def test_the_brief_carries_a_project_map(self):
+        self.write("app.py", "import os\n\n" + "\n".join("x%d = %d" % (i, i) for i in range(70)) +
+                   "\n\ndef load(path):\n    return path\n\nclass Store:\n    pass\n")
+        self.write("README.md", "# Demo\n\n## Usage\n\nrun it\n")
+        git(self.root, "add", "-A")
+        brief = state.brief(self.root, state.load_config(self.root)[0])
+        self.assertIn("Project map", brief)
+        self.assertRegex(brief, r"app\.py \(\d+ lines\): load \d+, Store \d+")
+        self.assertIn("README.md (5 lines)", brief)
+        self.assertNotIn(".mandatum/", brief.split("Project map", 1)[1].split("-----", 1)[0])
+        off = self.cfg(brief={"map_chars": 0})
+        self.assertNotIn("Project map", state.brief(self.root, off))
+
+    def test_handoff_in_one_call(self):
+        out = self.run_cli("handoff", "Added --format json; 3 new tests pass.")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        text = open(state.path(self.root, "STATUS.md"), encoding="utf-8").read()
+        self.assertIn(": Added --format json; 3 new tests pass.", text.split("## Handoff", 1)[1])
+        out = self.run_cli("handoff", "Second note.")
+        self.assertIn("archived as H-", out.stdout)
+        text = open(state.path(self.root, "STATUS.md"), encoding="utf-8").read()
+        self.assertIn("Second note.", text)
+        self.assertNotIn("Added --format json", text)
+        hist = open(state.path(self.root, "HANDOFFS.md"), encoding="utf-8").read()
+        self.assertIn("Added --format json", hist)
+
+    def test_handoff_with_a_check_records_the_real_result(self):
+        ok = self.run_cli("handoff", "--check", "echo '3 tests OK'", "Added --format json.")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        text = open(state.path(self.root, "STATUS.md"), encoding="utf-8").read()
+        self.assertIn('Added --format json. Check `echo \'3 tests OK\'`: exit 0, last line "3 tests OK".',
+                      text)
+        bad = self.run_cli("handoff", "--check", "echo 'FAILED (failures=1)'; exit 1", "Tried X.")
+        self.assertEqual(bad.returncode, 1)
+        text = open(state.path(self.root, "STATUS.md"), encoding="utf-8").read()
+        self.assertIn('exit 1, last line "FAILED (failures=1)"', text)
+
+    def test_journal_in_one_call_keeps_the_stamp_and_names_missing_sections(self):
+        out = subprocess.run([sys.executable, BIN, "journal", "corpus", "--body", "-"],
+                             input="## Result\n\n40 new findings.\n", capture_output=True,
+                             text=True, cwd=self.root)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        path = out.stdout.splitlines()[0]
+        body = open(path, encoding="utf-8").read()
+        self.assertIn("- **Date:** ", body)
+        self.assertIn("- **Commit:** ", body)
+        self.assertIn("40 new findings.", body)
+        self.assertIn("Setup", out.stdout)
+        self.assertIn("Interpretation", out.stdout)
+
     def test_broken_config_falls_back_to_defaults_and_says_so(self):
         self.write(".mandatum/config.json", "{ nope")
         cfg, err = state.load_config(self.root)

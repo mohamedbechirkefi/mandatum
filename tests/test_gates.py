@@ -930,8 +930,25 @@ tofu plan""".split("\n"))
     def test_the_project_record_is_not_wiped_unasked(self):
         self.assert_stops(["rm .mandatum/STATUS.md", "rm .mandatum/DECISIONS.md",
                            "> .mandatum/DECISIONS.md", "mv .mandatum/DECISIONS.md /tmp/",
-                           "rm -rf .mandatum/journal"])
-        self.assert_passes(["echo note >> .mandatum/HANDOFFS.md", "cat .mandatum/STATUS.md"])
+                           "rm -rf .mandatum/journal", "rm .mandatum/journal/2026-11-30-x.md"])
+        # Records that are rewritten as a matter of course: filling in a new journal entry,
+        # rewriting the status file. Only the append-only logs are protected from overwriting.
+        self.assert_passes(["echo note >> .mandatum/HANDOFFS.md", "cat .mandatum/STATUS.md",
+                            "cat > .mandatum/journal/2026-11-30-x.md <<'EOF'\n# x\nEOF",
+                            "cat notes.md > .mandatum/STATUS.md"])
+
+    def test_a_folder_the_command_made_with_mktemp_may_be_removed(self):
+        self.assert_passes(['d=$(mktemp -d); printf x > "$d/a.md"; rm -r "$d"',
+                            'T="$(mktemp -d)" && rm -rf "${T}"'])
+        self.assert_stops(['rm -r "$d"', 'd=$(pwd); rm -rf "$d"'])
+
+    def test_reading_a_control_file_beside_other_commands_is_not_an_alarm(self):
+        self.assert_passes([
+            "sed -n 1,140p tests/x.py; cat tools/c.py; cat .mandatum/CHARTER.md .mandatum/config.json",
+            "cat .mandatum/config.json; python3 -m unittest discover -s tests 2>&1 | tail -4"])
+        self.assert_stops(["python3 -c \"open('.mandatum/config.json','w')\"",
+                           "python3 - <<'EOF'\nopen('.mandatum/config.json','w')\nEOF",
+                           "sed -i '' s/a/b/ .mandatum/config.json; ls"])
 
     def test_fewer_false_alarms(self):
         self.assert_passes(["cp .mandatum/config.json /tmp/cfg.json",

@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.1.2 (2026-11-30)
+
+A measurement showed that resuming a project under 0.1.1 cost 22% more tokens than
+plain Claude Code on three small tasks (18 runs). Most of it was round trips, not
+records. This version keeps every record and step and cuts the round trips. Measured the
+same way, it costs about the same as plain Claude Code given only the task, and 40% less
+than plain Claude Code asked, in a follow-up, for the same records (handoff with a test
+result, journal entries, check against the charter). Three small tasks on one project
+and one model: a measurement of these tasks, not of every project.
+
+- `mandatum handoff "<note>"` records the new handoff in one call (archiving the old one
+  and dating the entry). `mandatum handoff` with no note still archives only.
+- `mandatum journal <slug> --body -` writes a whole entry in one call: the date and commit
+  are stamped above the text, and any template section the text lacks is named.
+- The session brief tells Claude that the status file and the charter's state are
+  already in front of it, so it does not read them, `config.json` or `grants.json` again
+  unless the task changes them, reads each source file once, and records with the two
+  commands above.
+- Two false alarms from 0.1.1 are gone. Filling in a new journal entry (`cat > .mandatum/
+  journal/...`) and rewriting the status file no longer ask; deleting a record, and
+  overwriting the append-only logs (decisions, handoffs, incidents), still do. Reading a
+  control file (`cat .mandatum/config.json`) beside other commands no longer reaches
+  OWNER; writing it from a script still does.
+- The brief carries a project map: each tracked text file with its line count and where
+  its top-level definitions or headings start (`brief.map_chars`, default 3000, `0` turns
+  it off). A session opens the lines a task touches instead of reading whole files to
+  find them.
+- The brief asks for economy where it costs nothing in the record: open only the lines
+  a task needs, keep command output short, make related edits in one step, run the full
+  suite once at the end, and keep the final report short, since the handoff and the
+  journal hold the detail. The brief is shorter than before with all eight rules.
+- `mandatum handoff --check "<command>" "<note>"` runs the final verification and records
+  its exit code and last line in the handoff, in one call. The recorded evidence comes
+  from the check itself, not from the session's account of it.
+- Removing a folder the same command created with `mktemp` (`d=$(mktemp -d); ...;
+  rm -r "$d"`) no longer asks.
+
 ## 0.1.1 (2026-11-30)
 
 - The question for a single named push now says what it would publish, read from the

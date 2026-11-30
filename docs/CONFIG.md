@@ -29,7 +29,7 @@ an edit and you are asked to confirm it.
   "allow": [],
   "custom": [],
   "safe_delete": ["node_modules", "__pycache__", "..."],
-  "brief": { "max_chars": 6000 },
+  "brief": { "max_chars": 6000, "map_chars": 3000 },
   "closeout": { "mode": "block", "min_files": 3, "remind_minutes": 45 },
   "trace": {
     "docs": [], "sources": [],
@@ -177,6 +177,12 @@ launcher, a data purchase script.
 `max_chars` (default 6000) is how much of `STATUS.md` the session start hook loads into
 context. A longer file is cut there with a note telling Claude to read the rest, so a
 short status file is the one that arrives whole.
+
+`map_chars` (default 3000) caps the project map in the brief: each tracked text file with
+its line count and, for longer files, the line where each top-level definition or
+heading starts (Python, JavaScript and TypeScript, Go, Rust, Ruby, Markdown). It lets a
+session open the lines a task touches instead of reading whole files to find them. `0`
+turns the map off.
 
 ## closeout
 

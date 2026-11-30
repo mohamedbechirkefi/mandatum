@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/mohamedbechirkefi/mandatum/actions/workflows/tests.yml"><img src="https://github.com/mohamedbechirkefi/mandatum/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-C8402F" alt="MIT licence"></a>
-  <img src="https://img.shields.io/badge/version-0.1.1-12100E" alt="version 0.1.1">
+  <img src="https://img.shields.io/badge/version-0.1.2-12100E" alt="version 0.1.2">
   <img src="https://img.shields.io/badge/python-standard%20library%20only-4C9A6A" alt="Python, standard library only">
 </p>
 
@@ -242,9 +242,9 @@ The plugin puts `mandatum` on the PATH of Claude's shell. It also runs on its ow
 | `mandatum init [--name N]` | Create `.mandatum/` (never overwrites) |
 | `mandatum status` | Print the session brief and status |
 | `mandatum decision "<title>"` | Append a decision skeleton with the next free id, allocated under a lock |
-| `mandatum journal <slug>` | Create a journal entry stamped with date and commit |
+| `mandatum journal <slug> [--body -]` | Create a journal entry stamped with date and commit, or write a whole one in one call |
 | `mandatum gate <GATE> "<item>"` | Record a pending gate request in the ledger |
-| `mandatum handoff` | Archive the current handoff before writing a new one |
+| `mandatum handoff [--check "<cmd>"] ["<note>"]` | Archive the current handoff; with a note, write the new one in the same call; with `--check`, run the verification first and record its exit code and last line |
 | `mandatum check <command>` | Dry run: what would the gate hook decide? |
 | `mandatum trace --docs ... --sources ...` | Check that the numbers in a document exist in a result file |
 | `mandatum release-check` | Scan tracked files for addresses, home paths, secrets, env files; check the tree, and the branch and commit identity when you have set them |

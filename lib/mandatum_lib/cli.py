@@ -91,7 +91,21 @@ def cmd_decision(args):
 
 
 def cmd_journal(args):
-    print(state.new_journal(need_root(), args.slug))
+    body = None
+    if args.body == "-":
+        body = sys.stdin.read()
+    elif args.body is not None:
+        body = args.body
+    root = need_root()
+    p = state.new_journal(root, args.slug, body)
+    print(p)
+    if body is not None:
+        tpl = state.read(state.path(root, "templates", "journal.md"))
+        missing = [h for h in re.findall(r"^## (.+)$", tpl, re.M)
+                   if not re.search(r"^##+ %s" % re.escape(h), body, re.M | re.I)]
+        if missing:
+            print("The entry has no section for: %s. Add them if they apply (the template "
+                  "is .mandatum/templates/journal.md)." % ", ".join(missing))
 
 
 def cmd_gate(args):
@@ -104,6 +118,25 @@ def cmd_gate(args):
 
 
 def cmd_handoff(args):
+    if args.check:
+        # The verification runs here, so the handoff records its real result, not a claim.
+        root = need_root()
+        run = subprocess.run(args.check, shell=True, cwd=os.getcwd(), capture_output=True, text=True)
+        output = (run.stdout + run.stderr).rstrip("\n")
+        tail = output.split("\n")[-25:]
+        print("\n".join(tail))
+        last = next((l.strip() for l in reversed(tail) if l.strip()), "(no output)")
+        note = " ".join(args.note).strip()
+        evidence = "Check `%s`: exit %d, last line \"%s\"." % (args.check, run.returncode, last[:200])
+        hid = state.write_handoff(root, (note + " " if note else "") + evidence)
+        print("Handoff recorded in STATUS.md with the check's result%s." % (
+            " (previous one archived as %s)" % hid if hid else ""))
+        sys.exit(run.returncode)
+    if args.note:
+        hid = state.write_handoff(need_root(), " ".join(args.note))
+        print("Handoff recorded in STATUS.md%s." % (" (previous one archived as %s)" % hid
+                                                   if hid else ""))
+        return
     hid = state.rotate_handoff(need_root())
     print("Previous handoff archived as %s; write the new one under ## Handoff in STATUS.md."
           % hid if hid else "No previous handoff to archive; write one under ## Handoff.")
@@ -403,14 +436,22 @@ def build_parser():
     p = sub.add_parser("decision", help="append a decision with the next free id")
     p.add_argument("title")
     p.set_defaults(fn=cmd_decision)
-    p = sub.add_parser("journal", help="create a journal entry from the template")
+    p = sub.add_parser("journal", help="create a journal entry from the template, or write a "
+                                       "whole entry at once with --body")
     p.add_argument("slug")
+    p.add_argument("--body", help="the entry's text, or - to read it from standard input; the "
+                                  "date and commit are stamped above it")
     p.set_defaults(fn=cmd_journal)
     p = sub.add_parser("gate", help="record a pending gate request in the ledger")
     p.add_argument("gate")
     p.add_argument("item")
     p.set_defaults(fn=cmd_gate)
-    sub.add_parser("handoff", help="archive the current handoff").set_defaults(fn=cmd_handoff)
+    p = sub.add_parser("handoff", help="archive the current handoff; with a note, also write "
+                                       "the new one in its place")
+    p.add_argument("note", nargs="*", help="the new handoff, in one line or a few")
+    p.add_argument("--check", metavar="COMMAND", help="run this verification first and record "
+                   "its exit code and last line in the handoff; exits with its exit code")
+    p.set_defaults(fn=cmd_handoff)
     p = sub.add_parser("grant", help="standing gate approvals (owner only)")
     p.add_argument("action", choices=["add", "list", "revoke"])
     p.add_argument("match", nargs="?", help="the command text; for revoke, the text or the id")

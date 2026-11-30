@@ -22,11 +22,18 @@ anything. Your job each session is to leave that property intact.
    unblocked phase in the Phases table. If the owner answered a pending gate or question,
    record their words in the ledger first, then unpark what it unblocks.
 4. **Fast path.** If what is asked is small (under about half an hour, no gate, no new
-   claim), do it and verify it. No phase doc. One line in the handoff.
+   claim), do it and verify it. No phase doc. The status file is already in the brief:
+   do not read it, `config.json` or `grants.json` again. If the task changes what the
+   product does, grep the charter for that feature; when the task contradicts its scope
+   or one of its assumptions, record a decision and name the charter line for the owner,
+   who alone changes the charter. A measurement or finding made on the way gets its
+   journal entry. Finish with one line in the handoff, written together with the final
+   check: `mandatum handoff --check "<test command>" "<what changed>"`.
 5. **Execute.** Work the phase doc's tasks in order with `/mandatum:build`. Aim at the
    exit criteria. "Looks done" is not one of them.
 6. **Record as you go.** Measurements and findings go to the journal when they happen
-   (`mandatum journal <slug>`), negative results included. Choices go to the decision
+   (`mandatum journal <slug> --body - <<'EOF'` writes a whole entry in one call),
+   negative results included. Choices go to the decision
    log (`/mandatum:decide`). Report text is drafted during the phase, not after
    (`/mandatum:report`).
 7. **Close the phase.** When you believe the exit criteria hold, prove each one with
