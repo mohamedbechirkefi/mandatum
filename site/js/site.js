@@ -39,9 +39,20 @@
       if (ok) { resolve(); } else { reject(new Error("copy failed")); }
     });
   }
+  /* Anonymous counts for the owner (GoatCounter: no cookies, no personal data). When the
+     counter is blocked or absent, nothing happens and the page works the same. */
+  function track(name, title) {
+    try {
+      if (window.goatcounter && typeof window.goatcounter.count === "function") {
+        window.goatcounter.count({ path: name, title: title, event: true });
+      }
+    } catch (e) { /* counting never breaks the page */ }
+  }
+
   Array.prototype.forEach.call(document.querySelectorAll("[data-copy]"), function (btn) {
     var label = btn.querySelector(".copy-t") || btn;
     btn.addEventListener("click", function () {
+      track(btn.getAttribute("data-track") || "copy-command", "Copied: " + btn.getAttribute("data-copy"));
       copyText(btn.getAttribute("data-copy")).then(function () {
         label.textContent = "Copied";
         btn.classList.add("done");
@@ -415,6 +426,7 @@
       return;
     }
     seq += 1;
+    if (seq === 1) { track("playground-run", "Playground: first command checked in a visit"); }
     current = { seq: seq, command: command };
     markActive(command);
     if (engine.state === "ready") {
