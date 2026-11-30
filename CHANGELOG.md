@@ -3,9 +3,12 @@
 ## 0.1.2 (2026-11-30)
 
 A measurement showed that resuming a project under 0.1.1 cost 22% more tokens than
-plain Claude Code on three small tasks (`mandatum-launch` protocol, 18 runs). Most of it
-was round trips, not records. This version keeps every record and step and cuts the
-round trips.
+plain Claude Code on three small tasks (18 runs). Most of it was round trips, not
+records. This version keeps every record and step and cuts the round trips. Measured the
+same way, it costs about the same as plain Claude Code given only the task, and 40% less
+than plain Claude Code asked, in a follow-up, for the same records (handoff with a test
+result, journal entries, check against the charter). Three small tasks on one project
+and one model: a measurement of these tasks, not of every project.
 
 - `mandatum handoff "<note>"` records the new handoff in one call (archiving the old one
   and dating the entry). `mandatum handoff` with no note still archives only.
