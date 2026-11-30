@@ -348,8 +348,9 @@ repository before trusting it (recorded commit, named tests).
 2. Route: an explicit request from the owner wins; otherwise take the highest unblocked phase \
 and work its phase doc toward its exit criteria.
 3. Small change (under about half an hour, no gate, no new claim)? Do it and verify it: no \
-phase doc, no interview. STATUS.md and the charter's state are already here; do not read them, \
-config.json or grants.json again unless the task changes them.
+phase doc, no interview. STATUS.md is already here; do not read it, config.json or grants.json \
+again. If the task changes what the product does, grep the charter for that feature: when the \
+task contradicts its scope or an assumption, record a decision and name the line for the owner.
 4. Gates (FREEZE, SPEND, PUBLIC, RIGHTS, CONTACT, DESTRUCTIVE, OWNER) belong to the owner. OWNER \
 covers the approved charter, config.json and grants.json. A hook asks the owner when it \
 recognises a command or write that reaches a gate; it does not see everything and RIGHTS has no \
