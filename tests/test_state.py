@@ -124,6 +124,17 @@ class Records(ProjectCase):
         hist = open(state.path(self.root, "HANDOFFS.md"), encoding="utf-8").read()
         self.assertIn("Added --format json", hist)
 
+    def test_handoff_with_a_check_records_the_real_result(self):
+        ok = self.run_cli("handoff", "--check", "echo '3 tests OK'", "Added --format json.")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        text = open(state.path(self.root, "STATUS.md"), encoding="utf-8").read()
+        self.assertIn('Added --format json. Check `echo \'3 tests OK\'`: exit 0, last line "3 tests OK".',
+                      text)
+        bad = self.run_cli("handoff", "--check", "echo 'FAILED (failures=1)'; exit 1", "Tried X.")
+        self.assertEqual(bad.returncode, 1)
+        text = open(state.path(self.root, "STATUS.md"), encoding="utf-8").read()
+        self.assertIn('exit 1, last line "FAILED (failures=1)"', text)
+
     def test_journal_in_one_call_keeps_the_stamp_and_names_missing_sections(self):
         out = subprocess.run([sys.executable, BIN, "journal", "corpus", "--body", "-"],
                              input="## Result\n\n40 new findings.\n", capture_output=True,

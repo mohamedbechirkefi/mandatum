@@ -24,8 +24,9 @@ the next session an hour of archaeology.
      `done` with its date);
    - the gate ledger has every pending request and every answer received;
    - open questions for the owner are listed, each answerable in a line.
-5. **Handoff.** `mandatum handoff "<the new handoff>"` archives the previous one and
-   writes the new one in a single call (what to put in it is below). For a longer
+5. **Handoff.** `mandatum handoff --check "<test command>" "<the new handoff>"` runs the
+   check, archives the previous handoff and writes the new one with the check's real
+   result, in a single call (what to put in it is below). For a longer
    handoff, run `mandatum handoff` alone to archive, then write it under `## Handoff`.
 6. **Tree.** `git status`: nothing half-staged, no stray scratch files, nothing written
    into a directory that a report cites as evidence. Delete only scratch files this

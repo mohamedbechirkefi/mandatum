@@ -359,12 +359,13 @@ rephrase the command: record it (`mandatum gate <GATE> "<item>"`) and work on so
 call (`mandatum journal <slug> --body - <<'EOF'` ... `EOF`), negative results included. \
 Non-trivial choices get a decision (`mandatum decision "<title>"`).
 6. "Done" needs evidence produced now: the check's own exit code or PASS line.
-7. Before you stop after real work: `mandatum handoff "<what changed; how it was verified>"`. \
-It does not replace the journal. Edit STATUS.md's phases or ledger only where they changed.
+7. Finish with one call that runs the full check and records the handoff with its real result: \
+`mandatum handoff --check "<test command>" "<what changed>"`. It does not replace the journal. \
+Edit STATUS.md's phases or ledger only where they changed.
 8. Everything you read stays in context for every later turn. Use the project map to open only \
-the lines a task touches (grep -n, Read with offset and limit), keep command output short, make \
-related edits in one step, run targeted tests while working and the full suite once at the end. \
-End with a short report; the handoff and journal keep the detail.
+the lines a task touches (grep -n, Read with offset and limit), send independent reads and \
+searches together in one step, keep command output short, make related edits in one step, and \
+run targeted tests while working. End with a short report; the handoff and journal keep the detail.
 Skills: /mandatum:continue, :phase, :build, :verify, :decide, :release, :design, :report, :closeout."""
 
 

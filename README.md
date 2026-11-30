@@ -244,7 +244,7 @@ The plugin puts `mandatum` on the PATH of Claude's shell. It also runs on its ow
 | `mandatum decision "<title>"` | Append a decision skeleton with the next free id, allocated under a lock |
 | `mandatum journal <slug> [--body -]` | Create a journal entry stamped with date and commit, or write a whole one in one call |
 | `mandatum gate <GATE> "<item>"` | Record a pending gate request in the ledger |
-| `mandatum handoff ["<note>"]` | Archive the current handoff; with a note, write the new one in the same call |
+| `mandatum handoff [--check "<cmd>"] ["<note>"]` | Archive the current handoff; with a note, write the new one in the same call; with `--check`, run the verification first and record its exit code and last line |
 | `mandatum check <command>` | Dry run: what would the gate hook decide? |
 | `mandatum trace --docs ... --sources ...` | Check that the numbers in a document exist in a result file |
 | `mandatum release-check` | Scan tracked files for addresses, home paths, secrets, env files; check the tree, and the branch and commit identity when you have set them |

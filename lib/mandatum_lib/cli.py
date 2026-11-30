@@ -118,6 +118,20 @@ def cmd_gate(args):
 
 
 def cmd_handoff(args):
+    if args.check:
+        # The verification runs here, so the handoff records its real result, not a claim.
+        root = need_root()
+        run = subprocess.run(args.check, shell=True, cwd=os.getcwd(), capture_output=True, text=True)
+        output = (run.stdout + run.stderr).rstrip("\n")
+        tail = output.split("\n")[-25:]
+        print("\n".join(tail))
+        last = next((l.strip() for l in reversed(tail) if l.strip()), "(no output)")
+        note = " ".join(args.note).strip()
+        evidence = "Check `%s`: exit %d, last line \"%s\"." % (args.check, run.returncode, last[:200])
+        hid = state.write_handoff(root, (note + " " if note else "") + evidence)
+        print("Handoff recorded in STATUS.md with the check's result%s." % (
+            " (previous one archived as %s)" % hid if hid else ""))
+        sys.exit(run.returncode)
     if args.note:
         hid = state.write_handoff(need_root(), " ".join(args.note))
         print("Handoff recorded in STATUS.md%s." % (" (previous one archived as %s)" % hid
@@ -435,6 +449,8 @@ def build_parser():
     p = sub.add_parser("handoff", help="archive the current handoff; with a note, also write "
                                        "the new one in its place")
     p.add_argument("note", nargs="*", help="the new handoff, in one line or a few")
+    p.add_argument("--check", metavar="COMMAND", help="run this verification first and record "
+                   "its exit code and last line in the handoff; exits with its exit code")
     p.set_defaults(fn=cmd_handoff)
     p = sub.add_parser("grant", help="standing gate approvals (owner only)")
     p.add_argument("action", choices=["add", "list", "revoke"])

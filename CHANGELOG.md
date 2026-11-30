@@ -28,6 +28,9 @@ round trips.
   a task needs, keep command output short, make related edits in one step, run the full
   suite once at the end, and keep the final report short, since the handoff and the
   journal hold the detail. The brief is shorter than before with all eight rules.
+- `mandatum handoff --check "<command>" "<note>"` runs the final verification and records
+  its exit code and last line in the handoff, in one call. The recorded evidence comes
+  from the check itself, not from the session's account of it.
 - Removing a folder the same command created with `mktemp` (`d=$(mktemp -d); ...;
   rm -r "$d"`) no longer asks.
 
