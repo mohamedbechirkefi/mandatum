@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/mohamedbechirkefi/mandatum/actions/workflows/tests.yml"><img src="https://github.com/mohamedbechirkefi/mandatum/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-C8402F" alt="MIT licence"></a>
-  <img src="https://img.shields.io/badge/version-0.1.2-12100E" alt="version 0.1.2">
+  <img src="https://img.shields.io/badge/version-0.2.0-12100E" alt="version 0.2.0">
   <img src="https://img.shields.io/badge/python-standard%20library%20only-4C9A6A" alt="Python, standard library only">
 </p>
 
