@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-11-30)
 
 - `mandatum graph build` maps the tracked code and documents into a graph: files,
   classes, functions, Markdown sections and SQL tables, joined by `defines`, `imports`,

@@ -322,10 +322,15 @@ What has been checked:
 - Before 0.1.1, a second reviewer searched the gate for commands it should stop and did
   not (wrapped commands, monorepo publishes, cloud command lines, ways to switch the hook
   off). The fifteen kinds it found are fixed and each is pinned by a test.
+- **Cost was measured.** On three small tasks, a fresh session resuming a project with
+  Mandatum 0.1.1 cost 22% more than plain Claude Code given the same task. Asked for the
+  same records (handoff with a test result, journal entry, charter check), plain Claude
+  Code cost more: Mandatum 0.2.0 came out 45% cheaper, every task passed and every record
+  kept. Protocol, every round and the raw rows: [evals/resume-cost/](evals/resume-cost/).
 
 What has not:
 
-- **No controlled comparison has been run.** There is no measured evidence yet that
+- **No controlled comparison of quality has been run.** There is no measured evidence yet that
   projects run with Mandatum turn out better than projects run with another workflow or
   with none. A protocol for that comparison is written down in
   [evals/README.md](evals/README.md) before any run, so that the result cannot shape the
@@ -366,7 +371,7 @@ Known limits of the design:
 - **Self-review is still self-review.** The refuter agent finds a great deal, and it is
   the same model. The skills tell Claude to say what only a person has not yet checked.
 - **It costs something.** A charter and phase docs take time to write and are read
-  every session. The fast path keeps this off small work, but a project that will be
+  every session, and the cost saving above was measured on small tasks only. The fast path keeps this off small work, but a project that will be
   finished in an afternoon does not need a mandate.
 - State files assume one writer at a time.
 
