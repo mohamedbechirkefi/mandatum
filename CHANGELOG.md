@@ -14,10 +14,15 @@ game, two outside reviews, and the cost measurement.
   covered only within their namespace and never for a delete. Pushes from the owner's own
   terminal are never stopped. This closes the main gap of a hook that reads command text:
   a push from inside a script. The visible ways around it (`--no-verify`,
-  `core.hooksPath` in any spelling, unsetting or emptying `CLAUDECODE`, `env -i`, editing
-  the hook, its tickets or `.git/config`) reach the OWNER gate. `mandatum doctor` reports
-  the lock. A review with fresh context found thirteen defects in the first version of
-  this release; all are fixed and each is pinned by a test.
+  `core.hooksPath` in any spelling, another git config file through `GIT_CONFIG_GLOBAL`,
+  `HOME` or `include.path`, unsetting or emptying `CLAUDECODE`, `env -i`, editing the
+  hook, its tickets, `.git/config` or `~/.gitconfig`) reach the OWNER gate.
+  `push.followTags` and mirror remotes are covered, and bundled short flags (`-fu`) are
+  read as the flags they contain. `mandatum doctor` reports
+  the lock. Two reviews with fresh context found eighteen defects in drafts of this
+  release (among them a declined push a script could still send, and inline code that
+  could delete a control file while counted as a read); all are fixed and each is pinned
+  by a test.
 - **Push options.** `git push -o ci.skip origin main:main` no longer reads `ci.skip` as the
   remote, in the gate's question as in the lock.
 - **A hole closed.** A heredoc piped into a shell (`cat <<'EOF' | sh`) was not checked:
@@ -29,7 +34,7 @@ game, two outside reviews, and the cost measurement.
   only reads a control file (`python3 -c "...json.load(open('.mandatum/config.json'))"`)
   is a read. Only code built from a short list of known reads counts (`open()` with at
   most a read mode and an encoding, `json.load`, `.read()`, `print`, `readFileSync`, and
-  variables it assigns); anything else asks, as before.
+  variables it assigns, with no import but `import json`); anything else asks, as before.
 - **Records keep personal data out.** `handoff`, `journal`, `decision` and `amend` refuse
   text holding an e-mail address, a home or temporary path, or a secret, since the
   records are published with the project (`--allow-personal` overrides). In a `--check`

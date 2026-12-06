@@ -17,6 +17,7 @@ never committed.
 import json
 import os
 import subprocess
+import tempfile
 import time
 
 from . import gates
@@ -88,6 +89,11 @@ def install(root, bin_path):
     return True, "push lock installed at %s" % p
 
 
+def registry():
+    return os.path.join(tempfile.gettempdir(), "mandatum-push-ticket-files-%s.json"
+                        % (os.getuid() if hasattr(os, "getuid") else "user"))
+
+
 def _tickets_file(base):
     return _git_path(base, "mandatum-push-tickets.json")
 
@@ -137,7 +143,7 @@ def pushes_in(command, cwd):
             continue
         base = gates._git_base(args, cwd)
         pos = gates.push_positional(rest)
-        flags = [a for a in rest if a.startswith("-")]
+        flags = gates.short_flags([a for a in rest if a.startswith("-")])
         forced = any(f in ("-f", "--force", "--mirror") or f.startswith("--force") for f in flags)
         deleting = "--delete" in flags or "-d" in flags
         remote = pos[0] if pos else (_git(base, "config", "branch.%s.remote" % (
@@ -152,8 +158,11 @@ def pushes_in(command, cwd):
                 continue
             obj = _git(base, "rev-parse", "--verify", "-q", src) or "*"
             refs.append((_full_ref(base, src, dst), obj))
-        if "--mirror" in flags:
+        if "--mirror" in flags or _git(base, "config", "--bool",
+                                        "remote.%s.mirror" % remote) == "true":
             refs.append(("*", "*"))
+        if _git(base, "config", "--bool", "push.followTags") == "true":
+            refs.append(("refs/tags/*", "*"))
         if "--all" in flags or "--branches" in flags or not pos[1:] and not refs:
             refs.append(("refs/heads/*", "*"))
         if "--tags" in flags or "--follow-tags" in flags:
@@ -167,9 +176,10 @@ def on_tool_call(command, cwd, verdict, now=None):
     then records tickets for the pushes in this command if the gate allowed it or asked
     the owner about it."""
     now = time.time() if now is None else now
-    # Every ticket file written for an earlier call is listed beside this repository, so
-    # a ticket left in another repository (`git -C other push`) is removed too.
-    reg = _git_path(cwd, "mandatum-push-ticket-files.json")
+    # Every ticket file written for an earlier call is listed in one place for this user,
+    # so a ticket in another repository (`git -C other push`), or one left before a call
+    # made outside any project, is removed too.
+    reg = registry()
     try:
         with open(reg, encoding="utf-8") as fh:
             earlier = json.load(fh)

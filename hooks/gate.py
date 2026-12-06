@@ -49,6 +49,11 @@ def run(event, cwd):
 
     root = state.find_root(cwd)
     if root is None:
+        try:  # outside a project, still remove the push tickets of the last tool call
+            from mandatum_lib import pushlock
+            pushlock.on_tool_call(None, cwd, "allow")
+        except Exception:
+            pass
         return
     tool = event.get("tool_name")
     data = event.get("tool_input")

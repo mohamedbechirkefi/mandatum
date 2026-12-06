@@ -204,9 +204,10 @@ push, however it was started:
 - Anything else is refused by git, with a message that says how to make the push
   visible.
 
-The visible ways around it (`--no-verify`, `core.hooksPath` in any spelling, unsetting or
-emptying `CLAUDECODE`, `env -i`, editing the hook, its tickets or `.git/config`) reach the
-OWNER gate. An existing `pre-push` hook is
+The visible ways around it (`--no-verify`, `core.hooksPath` in any spelling, another git
+config file through `GIT_CONFIG_GLOBAL`, `HOME` or `include.path`, unsetting or emptying
+`CLAUDECODE`, `env -i`, editing the hook, its tickets, `.git/config` or `~/.gitconfig`)
+reach the OWNER gate. An existing `pre-push` hook is
 never overwritten; `mandatum lock install` prints the one line that chains the lock into
 it.
 
@@ -380,8 +381,9 @@ Known limits of the design:
 - **The push lock has the same limit at its edges.** A script the gate never sees can
   still unset `CLAUDECODE` or pass `--no-verify`; only the visible forms are asked. A
   ticket lasts until the next tool call, so a script run inside the very command the gate
-  cleared could reuse it for that exact push. Two commands run in parallel, one of them a
-  push, can see the push refused; run the push on its own.
+  cleared could reuse it for that exact push. Any tool call clears every ticket, so two
+  commands run in parallel, or two sessions on one machine, can see a push refused; run
+  the push again on its own.
 - **Frozen paths are matched in the command text.** A script that opens the file
   itself and a path built from a variable are not seen.
   [docs/CONFIG.md](docs/CONFIG.md) lists what is.

@@ -1178,3 +1178,39 @@ class LockGateReview(Classify):
         self.assertEqual(gates.push_positional(["-o", "ci.skip", "origin", "main:main"]),
                          ["origin", "main:main"])
         self.assertEqual(gates.push_positional(["--repo=up", "main:main"]), ["up", "main:main"])
+
+
+class Review2Gate(Classify):
+    """Findings of the second 0.3.0 review on the gate, each pinned."""
+
+    def test_an_import_cannot_rebind_an_allowed_name(self):
+        for command in [
+            "python3 -c \"remove=0;os=0;import os;os.remove('.mandatum/config.json')\"",
+            "python3 -c \"os=0;rename=0;import os;os.rename('.mandatum/grants.json','g')\"",
+            "python3 - <<'EOF'\nshutil=0;copy=0\nimport shutil\n"
+            "shutil.copy('x', '.mandatum/grants.json')\nEOF",
+            "python3 -c \"x=__import__('os');x.remove('.mandatum/config.json')\"",
+        ]:
+            with self.subTest(command=command):
+                self.assertIn("OWNER", self.gates_of(command))
+
+    def test_a_brace_inside_a_word_does_not_hide_the_heredoc_owner(self):
+        self.assertIn("DESTRUCTIVE", self.gates_of("bash -s {python3 <<EOF\nrm -rf src\nEOF"))
+        self.assertIn("PUBLIC", self.gates_of(
+            "bash -s {python3 <<EOF\ngh repo create x --public --source . --push\nEOF"))
+        self.assertIn("DESTRUCTIVE", self.gates_of(
+            "python3 - x{bash <<EOF\nimport shutil; shutil.rmtree('src')\nEOF"))
+        self.assertEqual(gates.heredoc_owners("cd a && { python3 - <<EOF\nx\nEOF")[0][0],
+                         "python3")
+
+    def test_other_git_config_files_ask(self):
+        for command in ["GIT_CONFIG_GLOBAL=x.cfg sh p.sh", "export GIT_CONFIG_GLOBAL=x.cfg",
+                        "git config include.path x.cfg",
+                        "git config includeIf.gitdir:~/w/.path x.cfg",
+                        "echo '[core] hooksPath=/x' >> ~/.gitconfig", "HOME=/tmp/h sh p.sh"]:
+            with self.subTest(command=command):
+                self.assertIn("OWNER", self.gates_of(command))
+        self.assertEqual(self.rules_of("git config --get include.path"), [])
+
+    def test_bundled_short_flags_are_seen(self):
+        self.assertIn("force-push", self.rules_of("git push -fu origin main:main"))

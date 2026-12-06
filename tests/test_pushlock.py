@@ -231,3 +231,32 @@ class RecordsReview(Records):
     def test_tmp_inside_other_paths_is_not_personal(self):
         self.assertEqual(release.personal_data("Cache in build/tmp/cache; see "
                                                "https://example.com/tmp/x"), [])
+
+
+class LockReview2(PushLock):
+    """Findings of the second 0.3.0 review on the lock, each pinned."""
+
+    def ok(self, *refspecs):
+        env = dict(owner_env(), CLAUDECODE="1", PATH=os.path.dirname(BIN) + os.pathsep +
+                   os.environ.get("PATH", ""))
+        return subprocess.run(["git", "-C", self.root, "push", "-q", "origin"] + list(refspecs),
+                              capture_output=True, text=True, env=env).returncode == 0
+
+    def test_a_call_outside_any_project_clears_the_tickets(self):
+        self.gate("git push origin main:main")       # asked; the owner says no
+        outside = os.path.realpath(tempfile.mkdtemp(prefix="mandatum-outside-"))
+        self.addCleanup(shutil.rmtree, outside, True)
+        event = {"tool_name": "Bash", "tool_input": {"command": "git -C %s push origin "
+                                                                "main:main" % self.root},
+                 "cwd": outside}
+        subprocess.run([sys.executable, GATE], input=json.dumps(event), capture_output=True,
+                       text=True)
+        self.assertFalse(self.ok("main:main"))
+        self.assertFalse(self.remote_has("main"))
+
+    def test_follow_tags_is_covered(self):
+        git(self.root, "tag", "-a", "v1", "-m", "v1")
+        git(self.root, "config", "push.followTags", "true")
+        self.gate("git push origin main:main")
+        self.assertTrue(self.ok("main:main"))
+        self.assertTrue(self.remote_has("refs/tags/v1"))

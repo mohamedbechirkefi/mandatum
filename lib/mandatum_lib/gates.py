@@ -155,6 +155,10 @@ def _lock_off(seg, cmd, args):
         if t == "CLAUDECODE=" or (t.upper().startswith("GIT_CONFIG") and
                                   "hookspath" in t.casefold()):
             return True
+        # Another git config file can set core.hooksPath where the gate does not look.
+        if re.match(r"^(?:GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_CONFIG|HOME|XDG_CONFIG_HOME)=",
+                    t):
+            return True
     for i, t in enumerate(toks):
         if os.path.basename(t) != "env" or not (i == 0 or toks[i - 1] in WRAPPERS or
                                                 re.match(r"^[A-Za-z_]\w*=", toks[i - 1])):
@@ -173,12 +177,17 @@ def _lock_off(seg, cmd, args):
         return True
     if cmd == "export" and "-n" in args and "CLAUDECODE" in args:
         return True
+    if cmd in ("export", "declare", "typeset") and any(
+            re.match(r"^(?:GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_CONFIG|HOME|XDG_CONFIG_HOME)=",
+                     a) for a in args):
+        return True
     if cmd == "git":
         for i, a in enumerate(args[:-1]):
             if a == "-c" and args[i + 1].casefold().split("=")[0] == "core.hookspath":
                 return True
         sub, rest = _git_sub(args)
-        if sub == "config" and any(a.casefold().split("=")[0] == "core.hookspath"
+        if sub == "config" and any(a.casefold().split("=")[0] == "core.hookspath" or
+                                   re.match(r"^include(?:if\..*)?\.path$", a.casefold())
                                    for a in rest) and not any(
                 f in rest for f in ("--get", "--get-all", "--get-regexp", "-l", "--list",
                                     "--unset", "--unset-all", "--show-origin")):
@@ -241,13 +250,19 @@ def heredoc_owners(command):
     command."""
     out = []
     for start, _, body in _heredocs(command):
-        before = _without_heredocs(command[:start])
-        cut = max(before.rfind(c) for c in ("\n", ";", "&", "|", "(", ")", "{"))
+        before = _without_heredocs(command[:start]).replace("\\\n", " ").replace("\n", " ; ")
         owner = None
         try:
-            words = shlex.split(before[cut + 1:], posix=True)
-            if words:
-                owner = normalise(words)[0] or None
+            lex = shlex.shlex(before, posix=True, punctuation_chars=True)
+            lex.whitespace_split = True
+            lex.commenters = ""
+            toks = list(lex)
+            # The command that receives the heredoc starts after the last separator word.
+            seps = [i for i, t in enumerate(toks) if t in ("{", "}", "!") or
+                    (t and set(t) <= set(";&|()"))]
+            tail = toks[seps[-1] + 1:] if seps else toks
+            if tail:
+                owner = normalise(tail)[0] or None
         except (ValueError, IndexError):
             owner = None
         out.append((owner, body))
@@ -299,6 +314,10 @@ def code_only_reads(code):
                 continue
             return False
     bare = _STRING.sub(" S ", code)
+    # An import can rebind a name the code assigned (`os=0;import os`): only `import json`.
+    if re.search(r"\bfrom\b|\b__\w+__\b", bare) or any(
+            m.strip() != "json" for m in re.findall(r"\bimport\s+([^;\n]+)", bare)):
+        return False
     assigned = set(re.findall(r"(?:^|[;\n])\s*([A-Za-z_]\w*)\s*=(?!=)", bare))
     assigned |= set(re.findall(r"\bfor\s+([A-Za-z_]\w*)\s+in\b", bare))
     for word in re.findall(r"[A-Za-z_]\w*", bare):
@@ -560,6 +579,15 @@ def _positional(args):
     return [a for a in args if not a.startswith("-") and not _is_operator(a)]
 
 
+def short_flags(flags):
+    """Flags with bundled short ones expanded: `-fu` gives `-fu`, `-f` and `-u`."""
+    out = list(flags)
+    for f in flags:
+        if re.match(r"^-[A-Za-z]{2,}$", f):
+            out += ["-" + c for c in f[1:]]
+    return out
+
+
 # `git push` options that take a value in the next word: the value is not the remote.
 PUSH_VALUED = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 
@@ -589,7 +617,7 @@ def _check_git(args, cfg, ctx):
     sub, rest = _git_sub(args)
     found = []
     if sub == "push":
-        flags = [a for a in rest if a.startswith("-")]
+        flags = short_flags([a for a in rest if a.startswith("-")])
         pos = push_positional(rest)
         refspecs = pos[1:]
         if ctx["looped"]:
@@ -1298,7 +1326,9 @@ def hook_control(full, root):
     for f in cands:
         low = f.casefold()
         if re.search(r"/\.git/hooks(/pre-push)?/?$", low) or "mandatum-push-ticket" in low or \
-                low.endswith("/.git/config"):
+                low.endswith("/.git/config") or low in (
+                    os.path.join(os.path.expanduser("~"), ".gitconfig").casefold(),
+                    os.path.join(os.path.expanduser("~"), ".config", "git", "config").casefold()):
             return "is part of the git push lock, which refuses pushes the gate did not see"
         for base in (os.path.join(root, ".claude"), home):
             if any(low == os.path.join(base, n).casefold() for n in SETTINGS_NAMES) or \
