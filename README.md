@@ -188,6 +188,26 @@ When you decline a gate or are away, the phase is parked and the session is not:
 request goes into a ledger in the status file, and Claude moves to other unblocked
 work.
 
+### The push lock
+
+The gate hook reads a command's text, so a push made from inside a script, or put
+together at run time, can get past it. `mandatum init` also installs a git `pre-push` hook
+(`mandatum lock install` adds it to a project set up earlier). Git runs it for every
+push, however it was started:
+
+- A push from your own terminal always goes through.
+- A push from a Claude Code shell (Claude Code sets `CLAUDECODE` there) goes through only
+  if the gate allowed that exact push, or asked you about it, a moment before. The gate
+  leaves a ticket in `.git/` naming the remote, the branch and the commit, and the push
+  uses it up.
+- Anything else is refused by git, with a message that says how to make the push
+  visible.
+
+The visible ways around it (`--no-verify`, `core.hooksPath`, unsetting `CLAUDECODE`,
+editing the hook or its tickets) reach the OWNER gate. An existing `pre-push` hook is
+never overwritten; `mandatum lock install` prints the one line that chains the lock into
+it.
+
 ## What ends up on disk
 
 ```
@@ -241,12 +261,18 @@ The plugin puts `mandatum` on the PATH of Claude's shell. It also runs on its ow
 
 | Command | Purpose |
 | --- | --- |
-| `mandatum init [--name N]` | Create `.mandatum/` (never overwrites) |
+| `mandatum init [--name N] [--no-lock]` | Create `.mandatum/` (never overwrites) and install the git push lock |
+| `mandatum lock [install]` | Show or install the git push lock |
+| `mandatum amend "<old>" "<new>" "<why>"` | Propose an exact edit of the approved charter; `amend list` shows proposals and `amend apply <P-id>` (gated, the owner's) applies one with a dated amendment entry |
 | `mandatum status` | Print the session brief and status |
 | `mandatum decision "<title>"` | Append a decision skeleton with the next free id, allocated under a lock |
 | `mandatum journal <slug> [--body -]` | Create a journal entry stamped with date and commit, or write a whole one in one call |
 | `mandatum gate <GATE> "<item>"` | Record a pending gate request in the ledger |
 | `mandatum handoff [--check "<cmd>"] ["<note>"]` | Archive the current handoff; with a note, write the new one in the same call; with `--check`, run the verification first and record its exit code and last line |
+
+`handoff`, `journal`, `decision` and `amend` refuse text that holds an e-mail address, a
+home or temporary path of this machine, or a secret, because the records are published
+with the project. `--allow-personal` records it anyway, when that is the owner's call.
 | `mandatum check <command>` | Dry run: what would the gate hook decide? |
 | `mandatum trace --docs ... --sources ...` | Check that the numbers in a document exist in a result file |
 | `mandatum release-check` | Scan tracked files for addresses, home paths, secrets, env files; check the tree, and the branch and commit identity when you have set them |
@@ -344,10 +370,15 @@ Known limits of the design:
 - **The gate hook is a guard rail, not a sandbox.** It reads the text of a command. It
   recognises common indirect forms (a push inside `bash -c`, behind `ssh host '...'`, in
   a heredoc fed to a shell) and asks about a push inside an interpreter one-liner, but a
-  command assembled at run time
-  (`$(echo git) push`), a script that pushes from inside, or a program that deletes
-  files as a side effect will pass unnoticed. It catches mistakes and drift. It does not
-  contain an adversary. Use Claude Code's own permissions and sandboxing for that.
+  command assembled at run time (`$(echo git) push`) or a program that deletes files as
+  a side effect will pass unnoticed. Pushes are the exception: the git push lock refuses
+  a push from Claude Code that the gate did not see, however it was started. It catches
+  mistakes and drift. It does not contain an adversary. Use Claude Code's own
+  permissions and sandboxing for that.
+- **The push lock has the same limit at its edges.** A script the gate never sees can
+  still unset `CLAUDECODE` or pass `--no-verify`; only the visible forms are asked. While
+  a push question waits for your answer, its ticket is valid for five minutes, so a
+  hidden push of exactly that commit to exactly that branch in that window would pass.
 - **Frozen paths are matched in the command text.** A script that opens the file
   itself and a path built from a variable are not seen.
   [docs/CONFIG.md](docs/CONFIG.md) lists what is.
@@ -370,6 +401,9 @@ Known limits of the design:
   you configure otherwise.
 - **Self-review is still self-review.** The refuter agent finds a great deal, and it is
   the same model. The skills tell Claude to say what only a person has not yet checked.
+  For a second model's view, copy `agents/refuter.md` into your project's
+  `.claude/agents/` under another name with a `model:` line, and ask for that agent by
+  name.
 - **It costs something.** A charter and phase docs take time to write and are read
   every session, and the cost saving above was measured on small tasks only. The fast path keeps this off small work, but a project that will be
   finished in an afternoon does not need a mandate.

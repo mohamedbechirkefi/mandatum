@@ -20,8 +20,14 @@ Decide the size out loud, in one line, and let the owner correct it.
 | Size | Looks like | What you set up |
 | --- | --- | --- |
 | S | Under half a day, no gate reached, nothing published | Nothing. Do the work, verify it (`/mandatum:verify`), stop. |
+| Light | A day or two, one deliverable, but it publishes something or should survive a new session | A light charter: end state, out of scope, one stop rule, the gates that apply. No phase docs; the STATUS phases table holds the steps |
 | M | Days, a few phases, one deliverable | Charter of one page, three to five phases |
 | L | Weeks, measurements or public claims, many sessions | Full charter, phase docs, journal, claims register |
+
+The owner can ask for light whatever the size ("keep it light"). For light, ask at most
+two questions in one round, skip the refuter on the charter, and keep the charter to the
+four sections above plus its Status and Amendments lines; the rest of this skill applies
+in proportion.
 
 If the project already has an approved `.mandatum/CHARTER.md`, this is not a start: use
 `/mandatum:continue`. A `.mandatum/` with no charter, or with a draft one, is a start that

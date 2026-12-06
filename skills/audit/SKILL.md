@@ -21,6 +21,10 @@ the map says it matters.
   handlers, exported library functions.
 - Trace how data moves: where input enters, where it is validated, where it is stored,
   where it leaves.
+- Check what the records say about the running system against the running system. A
+  status file that says "not deployed" or "pending" can be stale: open the live URL,
+  query the package registry, read the remote branch. When you cannot reach it, say the
+  claim is unverified instead of repeating the record.
 - State the expected load in one line (users, rows, requests, file sizes), from the
   README, the charter or the configuration. If nothing says, say so and assume small.
 

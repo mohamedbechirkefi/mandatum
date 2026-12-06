@@ -296,7 +296,9 @@ def write_handoff(root, note):
     with Lock(root, "status"):
         text = read(p)
         span = _section(text, "Handoff")
-        entry = "%s: %s" % (today(), note.strip())
+        # The date is stamped here; one the note already starts with would appear twice.
+        note = re.sub(r"^\s*\d{4}-\d{2}-\d{2}\s*:\s*", "", note.strip())
+        entry = "%s: %s" % (today(), note)
         if span is None:
             text = text.rstrip("\n") + "\n\n## Handoff\n\n%s\n" % entry
         else:
@@ -363,7 +365,8 @@ Non-trivial choices get a decision (`mandatum decision "<title>"`).
 6. "Done" needs evidence produced now: the check's own exit code or PASS line.
 7. Finish with one call that runs the full check and records the handoff with its real result: \
 `mandatum handoff --check "<test command>" "<what changed>"`. It does not replace the journal. \
-Edit STATUS.md's phases or ledger only where they changed.
+Edit STATUS.md's phases or ledger only where they changed. Records are published: no e-mail \
+address or local path in them.
 8. Everything you read stays in context for every later turn. Use the project map to open only \
 the lines a task touches (grep -n, Read with offset and limit), send independent reads and \
 searches together in one step, keep command output short, make related edits in one step, and \

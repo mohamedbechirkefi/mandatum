@@ -65,6 +65,12 @@ def run(event, cwd):
         target = target if isinstance(target, str) else ""
         findings = findings_for(root, cfg, err, cwd, target=target)
     decision, reason = decide(root, cfg, findings, command)
+    if command and decision in ("allow", "ask") and any(f.rule == "git-push" for f in findings):
+        try:  # the git pre-push lock accepts only pushes the gate has seen
+            from mandatum_lib import pushlock
+            pushlock.issue(command, cwd, decision)
+        except Exception:
+            pass
     if decision != "allow":
         emit(decision, reason)
 

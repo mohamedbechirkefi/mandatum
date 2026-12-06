@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+Improvements found by running Mandatum for real: twelve recorded sessions building a
+game, two outside reviews, and the cost measurement.
+
+- **A git push lock.** `mandatum init` installs a `pre-push` hook (`mandatum lock install`
+  for existing projects). A push from a Claude Code shell goes through only if the gate
+  allowed it or asked the owner about it a moment before; the gate leaves a ticket in
+  `.git/` naming the remote, the branch and the commit, and the push uses it up. Pushes
+  from the owner's own terminal are never stopped. This closes the main gap of a hook
+  that reads command text: a push from inside a script. The visible ways around it
+  (`--no-verify`, `core.hooksPath`, unsetting `CLAUDECODE`, editing the hook or its
+  tickets) reach the OWNER gate. `mandatum doctor` reports the lock.
+- **A hole closed.** A heredoc piped into a shell (`cat <<'EOF' | sh`) was not checked:
+  removing the heredoc also removed the rest of its opening line, `| sh` included. Its
+  commands are now classified like any shell input.
+- **Two false alarms from a real session gone.** A heredoc fed to an interpreter
+  (`python3 - <<'EOF'`) is no longer also read as shell input for a shell elsewhere on
+  the line; that misreading turned a `/**` comment into the path `/`. Inline code that
+  only reads a control file (`python3 -c "...json.load(open('.mandatum/config.json'))"`)
+  is a read; code with any write, move, delete or subprocess call still asks.
+- **Records keep personal data out.** `handoff`, `journal`, `decision` and `amend` refuse
+  text holding an e-mail address, a home or temporary path, or a secret, since the
+  records are published with the project (`--allow-personal` overrides). Paths in a
+  `--check` result are shortened to `~/` and `<tmp>`. A handoff note that starts with a
+  date no longer shows the date twice.
+- **Charter amendments without hand edits.** `mandatum amend "<old>" "<new>" "<why>"`
+  records an exact proposed edit of the approved charter; the owner applies it with
+  `mandatum amend apply <P-id>`, which puts the edit and a dated amendment entry in the
+  charter. Applying is gated (OWNER); proposing is not.
+- **JavaScript and TypeScript calls in the code graph.** A call to a function defined at
+  the top of the same file, or imported from one by name, becomes an INFERRED `calls`
+  edge; comments, strings and method calls are skipped. On the Duskline game repository
+  this took the graph from 0 call edges to 445, so `mandatum graph callers` now answers
+  on TypeScript projects.
+- **Skills.** The refuter runs in the foreground and the session waits for its report
+  (in headless runs Claude Code stops background agents a few minutes after the last
+  turn, which once lost a review). The audit checks what the records say about the
+  running system against the running system. `/mandatum:start` has a light size: a
+  charter of four sections, no phase docs, at most two questions. The brief says records
+  hold no e-mail address or local path.
+
 ## 0.2.0 (2026-11-30)
 
 - `mandatum graph build` maps the tracked code and documents into a graph: files,

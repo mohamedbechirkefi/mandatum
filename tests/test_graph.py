@@ -250,3 +250,44 @@ class OutsideAProject(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JavaScriptCalls(GraphCase):
+    """0.3.0: calls by name in JavaScript and TypeScript, INFERRED."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("web/lib.ts", "export function shared2(x: number) { return x; }\n"
+                                 "export const twice = (x: number) => shared2(x) * 2;\n")
+        self.write("web/main.ts", "import { shared2, twice as tw } from './lib';\n"
+                                  "// shared2( in a comment\nconst s = 'shared2(';\n"
+                                  "export function main() {\n  return tw(shared2(1));\n}\n"
+                                  "function helper() { main(); obj.shared2(); }\n")
+        git(self.root, "add", "-A")
+
+    def calls(self, g):
+        return sorted((e["source"], e["target"], e["why"]) for e in g["edges"]
+                      if e["kind"] == "calls" and e["source"].startswith(("function:web/",
+                                                                          "file:web/")))
+
+    def test_calls_across_files_and_within_one(self):
+        g = self.build()
+        self.assertEqual(self.calls(g), [
+            ("function:web/app.js:start", "function:web/util.ts:shared", "web/app.js:4 calls shared"),
+            ("function:web/lib.ts:twice", "function:web/lib.ts:shared2", "web/lib.ts:2 calls shared2"),
+            ("function:web/main.ts:helper", "function:web/main.ts:main", "web/main.ts:7 calls main"),
+            ("function:web/main.ts:main", "function:web/lib.ts:shared2", "web/main.ts:5 calls shared2"),
+            ("function:web/main.ts:main", "function:web/lib.ts:twice", "web/main.ts:5 calls tw"),
+        ])
+        for e in g["edges"]:
+            if e["kind"] == "calls" and e["source"].startswith("function:web/"):
+                self.assertEqual(e["confidence"], "INFERRED")
+
+    def test_comments_strings_and_methods_are_not_calls(self):
+        whys = [w for _, _, w in self.calls(self.build())]
+        self.assertFalse(any(w.startswith(("web/main.ts:2", "web/main.ts:3")) for w in whys))
+        self.assertEqual(len([w for w in whys if w.startswith("web/main.ts:7")]), 1)
+
+    def test_the_graph_stays_deterministic(self):
+        self.assertEqual(json.dumps(self.build(), sort_keys=True),
+                         json.dumps(self.build(), sort_keys=True))

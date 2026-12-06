@@ -145,6 +145,12 @@ class Finding:
                 "verdict": self.verdict}
 
 
+# Ways to slip past the git pre-push lock: drop the variable Claude Code sets, or point
+# git at another hooks directory.
+LOCK_OFF = re.compile(r"\bunset\s+(?:-v\s+)?(?:\w+\s+)*CLAUDECODE\b|\benv\b[^|;&\n]*\s-u\s*CLAUDECODE\b|"
+                      r"\benv\b[^|;&\n]*\s--unset[= ]CLAUDECODE\b|\bCLAUDECODE=(?:\s|$|''|\"\")|"
+                      r"core\.hooksPath|\bhooksPath\s*=|--no-verify\b[^|;&\n]*\bpush\b")
+
 _HEREDOC_CACHE = {}
 
 
@@ -194,11 +200,89 @@ def heredoc_bodies(command):
     return [body for _, _, body in _heredocs(command)]
 
 
+def heredoc_owners(command):
+    """(owner, body) for each heredoc, where owner is the command that receives it
+    (`python3` in `python3 - <<EOF`), or None when it cannot be read. The text before the
+    `<<` is cut at the last separator; wrappers and assignments are skipped as for any
+    command."""
+    out = []
+    for start, _, body in _heredocs(command):
+        before = _without_heredocs(command[:start])
+        cut = max(before.rfind(c) for c in ("\n", ";", "&", "|", "(", ")", "{"))
+        owner = None
+        try:
+            words = shlex.split(before[cut + 1:], posix=True)
+            if words:
+                owner = normalise(words)[0] or None
+        except (ValueError, IndexError):
+            owner = None
+        out.append((owner, body))
+    return out
+
+
+_OPEN_CALL = re.compile(r"\bopen\s*\(")
+_READ_MODES = {"r", "rb", "rt", "br", "tr", "rU"}
+# Calls that write, move, delete or run something. Inline code with none of them, and
+# no open() in a writing mode, only reads.
+_CODE_WRITES = re.compile(
+    r"\.write\w*\s*\(|\bwrite_(?:text|bytes)\b|\b(?:json|pickle|yaml|toml)\.dump\b|\bshutil\b|"
+    r"\bos\.(?:remove|unlink|rename|replace|rmdir|removedirs|makedirs|mkdir|chmod|chown|"
+    r"system|popen|exec\w*|spawn\w*|truncate|link|symlink)\b|\bsubprocess\b|"
+    r"\.(?:unlink|rename|replace|touch|mkdir|rmdir|chmod|symlink_to|hardlink_to)\s*\(|"
+    r"\b(?:writeFile|appendFile|createWriteStream|rm|rmSync|rmdir|unlinkSync|renameSync|"
+    r"copyFile\w*|cpSync|truncate\w*|chmod\w*|symlink\w*)\b|\bchild_process\b|"
+    r"\b(?:exec|execSync|spawn|spawnSync|system|eval)\s*\(|\bFile\.(?:write|open|delete)\b|"
+    r"\bfile=|`|\bunlink\b|\brename\b|\bsysopen\b|\bprint\s+\{|>")
+
+
+def code_only_reads(code):
+    """True when inline code (a `python -c` string, a script fed by heredoc) can only
+    read: no call that writes, moves, deletes or runs something, and every open() takes
+    no mode or a literal read mode. Anything unclear counts as a write."""
+    if _CODE_WRITES.search(code):
+        return False
+    for m in _OPEN_CALL.finditer(code):
+        depth, i, args = 1, m.end(), []
+        start = i
+        while i < len(code) and depth:
+            ch = code[i]
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif ch == "," and depth == 1:
+                args.append(code[start:i])
+                start = i + 1
+            i += 1
+        if depth:
+            return False
+        args.append(code[start:i - 1])
+        rest = [a.strip() for a in args[1:] if a.strip()]
+        if not rest:
+            continue
+        mode = rest[0]
+        if "=" in mode and not mode.startswith("mode"):
+            continue  # a keyword such as encoding= with the mode left at "r"
+        mode = mode.split("=", 1)[-1].strip()
+        if len(mode) >= 2 and mode[0] == mode[-1] and mode[0] in "'\"" and \
+                mode[1:-1] in _READ_MODES:
+            continue
+        return False
+    return True
+
+
 def _without_heredocs(command):
-    """The command with each heredoc removed from its `<<` to its terminator line."""
+    """The command with each heredoc's `<<WORD` and its body lines removed. The rest of
+    the opening line stays: in `cat <<EOF | sh` the `| sh` is part of the command."""
     out, last = [], 0
     for start, end, _ in _heredocs(command):
+        m = HEREDOC_OPEN.match(command, start)
+        opener_end = m.end() if m else start
+        line_end = command.find("\n", opener_end)
+        if line_end < 0 or line_end > end:
+            line_end = end
         out.append(command[last:start])
+        out.append(command[opener_end:line_end])
         last = end
     out.append(command[last:])
     return "".join(out)
@@ -468,6 +552,10 @@ def _check_git(args, cfg, ctx):
                 or any(r.startswith("+") for r in refspecs):
             found.append(Finding("DESTRUCTIVE", "force-push",
                                  "a force push overwrites history on the remote"))
+        if "--no-verify" in flags:
+            found.append(Finding("OWNER", "push-no-verify",
+                                 "`--no-verify` skips the git push lock that checks every push "
+                                 "against the gate"))
         if "--delete" in flags or "-d" in flags or any(r.startswith(":") for r in refspecs):
             found.append(Finding("DESTRUCTIVE", "remote-ref-delete", "deletes a ref on the remote"))
         reason = "pushes commits to a remote"
@@ -1147,6 +1235,8 @@ def hook_control(full, root):
         pass
     for f in cands:
         low = f.casefold()
+        if re.search(r"/\.git/hooks(/pre-push)?/?$", low) or "mandatum-push-tickets" in low:
+            return "is part of the git push lock, which refuses pushes the gate did not see"
         for base in (os.path.join(root, ".claude"), home):
             if any(low == os.path.join(base, n).casefold() for n in SETTINGS_NAMES) or \
                     low == base.casefold().rstrip("/"):
@@ -1645,6 +1735,12 @@ def classify_command(command, root, cfg, cwd=None, _depth=0):
     looped_any = any(l for _, _, l in norm)
     active = [i for i, (c, a, _) in enumerate(norm) if c and not _passive(c, a)]
     bodies = heredoc_bodies(command)
+    owners = heredoc_owners(command)
+    # A heredoc is input for the command that receives it. One fed to an interpreter is
+    # not also shell input for a shell elsewhere on the line; one fed to anything else
+    # (`cat <<EOF | sh`) may reach a shell, so it still counts for both.
+    shell_bodies = [b for o, b in owners if o not in INTERPRETERS]
+    code_bodies = [b for o, b in owners if o not in SHELLS]
     # Paths later on the line resolve against the directory an earlier `cd` moved to.
     here, subshells, dirstack = cwd or root, [], []
     for idx, ((sep, seg), (cmd, args, looped)) in enumerate(zip(parts, norm)):
@@ -1668,8 +1764,8 @@ def classify_command(command, root, cfg, cwd=None, _depth=0):
             if inline is not None:
                 found += classify_command(inline, root, cfg, here, _depth + 1)
                 continue
-        if cmd in SHELLS and bodies and _depth < 3:
-            for body in bodies:
+        if cmd in SHELLS and shell_bodies and _depth < 3:
+            for body in shell_bodies:
                 found += classify_command(body, root, cfg, here, _depth + 1)
         if cmd == "eval" and _depth < 3:
             found += classify_command(" ".join(args), root, cfg, here, _depth + 1)
@@ -1685,8 +1781,7 @@ def classify_command(command, root, cfg, cwd=None, _depth=0):
                 found += classify_command(remote, root, cfg, here, _depth + 1)
             continue
         if cmd in INTERPRETERS:
-            code = "\n".join(bodies + [args[i + 1] for i, a in enumerate(args[:-1])
-                                       if a in ("-c", "-e", "--eval", "-p")])
+            code = "\n".join(code_bodies + _inline_code(args))
             if INLINE_PUSH.search(code):
                 found.append(Finding("PUBLIC", "inline-push",
                                      "inline code that runs a git push: run the push as its "
@@ -1702,9 +1797,17 @@ def classify_command(command, root, cfg, cwd=None, _depth=0):
             found += _check_claude(args)
         if cmd == "mandatum" and _positional(args)[:2] in (["grant", "add"], ["grant", "revoke"]):
             found.append(Finding("OWNER", "grant", "changes the standing approvals for a gate"))
+        if cmd == "mandatum" and _positional(args)[:2] == ["amend", "apply"]:
+            found.append(Finding("OWNER", "charter-amend",
+                                 "applies an amendment to the approved charter"))
         found += _check_publish(cmd, args)
         found += _check_destructive(cmd, args, raw, cfg, here, root)
         found += _check_paths(seg, cmd, args, root, cfg, here)
+    if LOCK_OFF.search(command) and not re.search(r"\bgit\s+config\s+(?:--get\b|--get-all\b|"
+                                                   r"-l\b|--list\b)", command):
+        found.append(Finding("OWNER", "push-lock-off",
+                             "the command switches off the git push lock (it unsets "
+                             "CLAUDECODE or points git at other hooks)"))
     if KILL_BY_LOOKUP.search(command):
         found.append(Finding("DESTRUCTIVE", "kill-by-name",
                              "kills whatever a process search returns, which can hit processes "
@@ -1719,13 +1822,19 @@ def classify_command(command, root, cfg, cwd=None, _depth=0):
 
     def reads_only(cmd, args):
         return (cmd in READ_ONLY or cmd in TRIVIAL or copies_from(cmd, args)
-                or (cmd in ("sed", "gsed") and not _edits_in_place(cmd, args)))
+                or (cmd in ("sed", "gsed") and not _edits_in_place(cmd, args))
+                or (cmd in INTERPRETERS and _inline_code(args) and not bodies
+                    and code_only_reads("\n".join(_inline_code(args)))
+                    and not any(CONTROL_MENTION.search(a) for a in _command_words(args)
+                                if a not in _inline_code(args))))
     # The mention counts where it sits in a part that does more than read, or in a script
     # body (heredoc, inline code) that could write the file without naming it as an
     # argument. A mention in `cat .mandatum/config.json` beside other commands does not.
     mentioned = [(c, a) for (c, a, _), seg in zip(norm, segs)
                  if c and CONTROL_MENTION.search(" ".join(seg))]
-    if any(CONTROL_MENTION.search(b) for b in heredoc_bodies(command)) or any(
+    # A body fed to an interpreter that can only read is a read, like `cat`.
+    if any(CONTROL_MENTION.search(b) and not (o in INTERPRETERS and code_only_reads(b))
+           for o, b in owners) or any(
             not reads_only(c, a) for c, a in mentioned):
         found.append(Finding("OWNER", "control-file",
                              "the command mentions a file that controls the gates and is not "
@@ -1753,6 +1862,11 @@ def classify_command(command, root, cfg, cwd=None, _depth=0):
             seen.add(key)
             unique.append(f)
     return unique
+
+
+def _inline_code(args):
+    """The code strings an interpreter is given on its command line (`-c`, `-e`)."""
+    return [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-c", "-e", "--eval", "-p")]
 
 
 def _join(seg):
