@@ -49,6 +49,11 @@ def run(event, cwd):
 
     root = state.find_root(cwd)
     if root is None:
+        try:  # outside a project, still remove the push tickets of the last tool call
+            from mandatum_lib import pushlock
+            pushlock.on_tool_call(None, cwd, "allow")
+        except Exception:
+            pass
         return
     tool = event.get("tool_name")
     data = event.get("tool_input")
@@ -65,6 +70,12 @@ def run(event, cwd):
         target = target if isinstance(target, str) else ""
         findings = findings_for(root, cfg, err, cwd, target=target)
     decision, reason = decide(root, cfg, findings, command)
+    try:  # the git push lock: this call's push tickets replace any earlier call's
+        from mandatum_lib import pushlock
+        pushing = command and any(f.rule == "git-push" for f in findings)
+        pushlock.on_tool_call(command if pushing else None, cwd, decision)
+    except Exception:
+        pass
     if decision != "allow":
         emit(decision, reason)
 

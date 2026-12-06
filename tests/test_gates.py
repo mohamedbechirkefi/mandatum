@@ -1037,3 +1037,180 @@ class PushQuestion(ProjectCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Heredocs030(Classify):
+    """0.3.0: a heredoc is input for the command that receives it, and inline code that
+    only reads a control file is a read. Both false alarms were met in a real session."""
+
+    def test_script_fed_to_python_is_not_shell_input_for_a_later_shell(self):
+        # session 12 of the Duskline run: a Python edit script, then `sh check.sh`.
+        command = ("python3 - <<'EOF'\np='src/app.ts'; s=open(p).read()\n"
+                   "s=s.replace('a', \"  /** Draws the state now */\\n  drawNow() {}\")\n"
+                   "open(p,'w').write(s)\nEOF\ngrep -n drawNow src/app.ts; sh tools/check.sh")
+        self.assertEqual(self.rules_of(command), [])
+
+    def test_inline_code_that_only_reads_a_control_file_passes(self):
+        for command in [
+            "git config user.email; python3 -c \"import json;print(json.load(open("
+            "'.mandatum/config.json')).get('release'))\"",
+            "python3 -c \"print(open('.mandatum/grants.json', 'r').read())\"",
+            "python3 - <<'EOF'\nimport json\nprint(json.load(open('.mandatum/config.json'))"
+            "['gates'])\nEOF",
+            "node -e \"console.log(require('fs').readFileSync('.mandatum/config.json','utf8'))\"",
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(self.rules_of(command), [])
+
+    def test_inline_code_that_writes_a_control_file_still_asks(self):
+        for command in [
+            "python3 -c \"open('.mandatum/config.json','w').write('{}')\"",
+            "python3 -c \"open('.mandatum/config.json', mode='a').write('x')\"",
+            "python3 -c \"m='w'; open('.mandatum/grants.json', m).write('[]')\"",
+            "python3 - <<'EOF'\nimport json\njson.dump({}, open('.mandatum/config.json','w'))\nEOF",
+            "python3 -c \"import pathlib;pathlib.Path('.mandatum/grants.json').write_text('[]')\"",
+            "python3 -c \"import shutil;shutil.copy('x', '.mandatum/config.json')\"",
+            "node -e \"require('fs').writeFileSync('.mandatum/grants.json','[]')\"",
+            "python3 -c \"print(open('.mandatum/config.json').read())\" > .mandatum/grants.json",
+        ]:
+            with self.subTest(command=command):
+                self.assertIn("OWNER", self.gates_of(command))
+
+    def test_heredoc_piped_into_a_shell_is_read_as_shell(self):
+        # Before 0.3.0 the rest of the opening line was dropped with the heredoc, so the
+        # `| sh` was never seen.
+        self.assertIn("DESTRUCTIVE", self.gates_of("cat <<'EOF' | sh\nrm -rf build\nEOF"))
+        self.assertIn("PUBLIC", self.gates_of("cat <<EOF | bash -s\ngit push origin main\nEOF"))
+        self.assertIn("DESTRUCTIVE", self.gates_of("sh <<'EOF'\nrm -rf build\nEOF"))
+
+    def test_heredoc_written_to_a_file_is_data(self):
+        self.assertEqual(self.rules_of("cat > notes.txt <<'EOF'\nrm -rf build\nEOF"), [])
+
+    def test_python_heredoc_that_pushes_still_asks(self):
+        command = "python3 - <<'EOF'\nimport os\nos.system('git push origin main')\nEOF\nsh x.sh"
+        self.assertIn("PUBLIC", self.gates_of(command))
+
+    def test_heredoc_owners(self):
+        self.assertEqual(gates.heredoc_owners("python3 - <<'EOF'\nx\nEOF")[0][0], "python3")
+        self.assertEqual(gates.heredoc_owners("cd a && FOO=1 sh <<EOF\nx\nEOF")[0][0], "sh")
+        self.assertEqual(gates.heredoc_owners("cat <<'EOF' | sh\nx\nEOF")[0][0], "cat")
+
+    def test_code_only_reads(self):
+        self.assertTrue(gates.code_only_reads("import json; print(json.load(open('a.json')))"))
+        self.assertTrue(gates.code_only_reads("open('a', encoding='utf-8').read()"))
+        self.assertTrue(gates.code_only_reads("open('a', 'rb').read()"))
+        for code in ["open('a','w')", "open('a', mode)", "f.write('x')", "os.remove('a')",
+                     "subprocess.run(['ls'])", "fs.writeFileSync('a','')", "x > y"]:
+            with self.subTest(code=code):
+                self.assertFalse(gates.code_only_reads(code))
+
+
+class PushLockGate(Classify):
+    """0.3.0: the visible ways around the git push lock reach the owner."""
+
+    def test_ways_around_the_lock_ask(self):
+        for command, rule in [
+            ("git push --no-verify origin main:main", "push-no-verify"),
+            ("env -u CLAUDECODE git push origin main:main", "push-lock-off"),
+            ("unset CLAUDECODE", "push-lock-off"),
+            ("CLAUDECODE= git push origin main:main", "push-lock-off"),
+            ("git -c core.hooksPath=/dev/null push origin main:main", "push-lock-off"),
+            ("git config core.hooksPath .nohooks", "push-lock-off"),
+            ("rm .git/hooks/pre-push", "hook-control"),
+            ("echo '[]' > .git/mandatum-push-tickets.json", "hook-control"),
+        ]:
+            with self.subTest(command=command):
+                self.assertIn(rule, self.rules_of(command))
+                self.assertIn("OWNER", self.gates_of(command))
+
+    def test_reading_the_lock_passes(self):
+        for command in ["cat .git/hooks/pre-push", "echo $CLAUDECODE",
+                        "git config --get core.hooksPath"]:
+            with self.subTest(command=command):
+                self.assertEqual(self.rules_of(command), [])
+
+
+class LockGateReview(Classify):
+    """Findings of the 0.3.0 review on the gate side, each pinned."""
+
+    def test_more_ways_around_the_lock_ask(self):
+        for command in [
+            "git config core.hookspath /dev/null",
+            "git config --get core.hooksPath; git config core.hooksPath /dev/null",
+            "unset 'CLAUDECODE'", "unset \"CLAUDECODE\"",
+            "env -i PATH=$PATH bash deploy.sh",
+            "env -u 'CLAUDECODE' git push origin main:main",
+            "export -n CLAUDECODE",
+            "GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/x git push origin main:main",
+            "git -c Core.HooksPath=/x push origin main:main",
+            "echo x >> .git/config",
+        ]:
+            with self.subTest(command=command):
+                self.assertIn("OWNER", self.gates_of(command))
+
+    def test_mentions_in_messages_are_not_lock_changes(self):
+        for command in ['echo "set core.hooksPath in your config"',
+                        'git commit -m "doc: explain --no-verify and push"',
+                        "CLAUDECODE=1 npm test"]:
+            with self.subTest(command=command):
+                self.assertEqual(self.rules_of(command), [])
+
+    def test_inline_writes_the_review_found_still_ask(self):
+        for command in [
+            "python3 -c \"f=open('.mandatum/config.json', encoding='utf-8', mode='w');"
+            "print('{}', file =f)\"",
+            "python3 -c \"from pathlib import Path;Path('.mandatum/config.json').open('w')\"",
+            "python3 -c \"import io;io.FileIO('.mandatum/config.json','w')\"",
+            "python3 -c \"import sys;sys.stdout=open('.mandatum/config.json', newline='', "
+            "mode='w')\"",
+            "python3 -c \"import fileinput;fileinput.input('.mandatum/config.json', "
+            "inplace=True)\"",
+            "python3 -c \"import sqlite3;sqlite3.connect('.mandatum/config.json')\"",
+            "perl -e 'open F, \"+<\", \".mandatum/config.json\"; print F \"{}\"'",
+            "ruby -e \"File.new('.mandatum/config.json','w').puts('{}')\"",
+            "node -e \"require('fs').appendFileSync('.mandatum/config.json','x')\"",
+            "node -e \"require('fs').openSync('.mandatum/config.json','w')\"",
+        ]:
+            with self.subTest(command=command):
+                self.assertIn("OWNER", self.gates_of(command))
+
+    def test_push_options_with_values(self):
+        self.assertEqual(gates.push_positional(["-o", "ci.skip", "origin", "main:main"]),
+                         ["origin", "main:main"])
+        self.assertEqual(gates.push_positional(["--repo=up", "main:main"]), ["up", "main:main"])
+
+
+class Review2Gate(Classify):
+    """Findings of the second 0.3.0 review on the gate, each pinned."""
+
+    def test_an_import_cannot_rebind_an_allowed_name(self):
+        for command in [
+            "python3 -c \"remove=0;os=0;import os;os.remove('.mandatum/config.json')\"",
+            "python3 -c \"os=0;rename=0;import os;os.rename('.mandatum/grants.json','g')\"",
+            "python3 - <<'EOF'\nshutil=0;copy=0\nimport shutil\n"
+            "shutil.copy('x', '.mandatum/grants.json')\nEOF",
+            "python3 -c \"x=__import__('os');x.remove('.mandatum/config.json')\"",
+        ]:
+            with self.subTest(command=command):
+                self.assertIn("OWNER", self.gates_of(command))
+
+    def test_a_brace_inside_a_word_does_not_hide_the_heredoc_owner(self):
+        self.assertIn("DESTRUCTIVE", self.gates_of("bash -s {python3 <<EOF\nrm -rf src\nEOF"))
+        self.assertIn("PUBLIC", self.gates_of(
+            "bash -s {python3 <<EOF\ngh repo create x --public --source . --push\nEOF"))
+        self.assertIn("DESTRUCTIVE", self.gates_of(
+            "python3 - x{bash <<EOF\nimport shutil; shutil.rmtree('src')\nEOF"))
+        self.assertEqual(gates.heredoc_owners("cd a && { python3 - <<EOF\nx\nEOF")[0][0],
+                         "python3")
+
+    def test_other_git_config_files_ask(self):
+        for command in ["GIT_CONFIG_GLOBAL=x.cfg sh p.sh", "export GIT_CONFIG_GLOBAL=x.cfg",
+                        "git config include.path x.cfg",
+                        "git config includeIf.gitdir:~/w/.path x.cfg",
+                        "echo '[core] hooksPath=/x' >> ~/.gitconfig", "HOME=/tmp/h sh p.sh"]:
+            with self.subTest(command=command):
+                self.assertIn("OWNER", self.gates_of(command))
+        self.assertEqual(self.rules_of("git config --get include.path"), [])
+
+    def test_bundled_short_flags_are_seen(self):
+        self.assertIn("force-push", self.rules_of("git push -fu origin main:main"))

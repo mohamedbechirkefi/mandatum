@@ -35,9 +35,9 @@ Spend a few minutes as someone who wants the claim to be false:
 - Does the document, README or status line still describe what the code now does?
 
 For anything that closes a phase, supports a public claim or is hard to undo, use the
-`refuter` agent as well. Give it the artifact and the bar, not your conclusion. Then
-check each of its findings yourself before acting: refuters produce false positives with
-the same confidence as true ones.
+`refuter` agent as well, in the foreground, and wait for its report. Give it the artifact
+and the bar, not your conclusion. Then check each of its findings yourself before acting:
+refuters produce false positives with the same confidence as true ones.
 
 ## Numbers
 
