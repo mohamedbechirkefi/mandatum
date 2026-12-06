@@ -54,6 +54,12 @@ the artifact and the standard it must meet, not your opinion of it. An agent han
 hypothesis tends to return it confirmed. Ask it to find what is wrong; then check each
 finding yourself, because refuters also produce confident false positives.
 
+Run it in the foreground and wait for its report before you commit, close a phase or
+end the session. In an unattended run (`claude -p`), Claude Code stops background agents
+a few minutes after the last turn, so a refuter sent to the background can be cut off
+and its review lost with the work still uncommitted. Whoever runs unattended sessions
+can lift that limit with `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`.
+
 ## Cost
 
 Use a smaller model for mechanical work (running a suite, collecting files, applying a

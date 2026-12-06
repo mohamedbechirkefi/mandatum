@@ -15,11 +15,19 @@ from mandatum_lib import cli, state  # noqa: E402
 BIN = os.path.join(PLUGIN, "bin", "mandatum")
 
 
+def owner_env():
+    """The environment of the owner's own terminal: without CLAUDECODE, which Claude Code
+    sets, so the git push lock treats the tests' setup pushes as the owner's."""
+    env = dict(os.environ)
+    env.pop("CLAUDECODE", None)
+    return env
+
+
 def git(root, *args):
     return subprocess.run(
         ["git", "-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com",
          "-c", "commit.gpgsign=false"] + list(args),
-        capture_output=True, text=True, check=True).stdout
+        capture_output=True, text=True, check=True, env=owner_env()).stdout
 
 
 class ProjectCase(unittest.TestCase):

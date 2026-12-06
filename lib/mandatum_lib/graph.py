@@ -37,7 +37,10 @@ HOW_READ = {
               "Calls are resolved by name within the module and through imports (INFERRED); a "
               "call through a variable or an object attribute is not seen.",
     "js": "patterns, not a syntax tree: `import`, `export ... from`, `require()` and "
-          "`import()` with a relative path, and definitions that start a line.",
+          "`import()` with a relative path, and definitions that start a line. A call to a "
+          "function defined at the top of the same file, or imported from one by name, is "
+          "resolved by name (INFERRED), and the caller is taken to be the nearest definition "
+          "above the call; method calls (`obj.f()`) are not seen.",
     "go": "patterns: import paths under the module named in go.mod, and top-level `func` "
           "and `type` lines.",
     "rust": "patterns: `mod` and `use crate::`/`super::`/`self::` paths, and `fn`, `struct`, "
@@ -128,6 +131,7 @@ class Builder:
         self.notes = []
         self.langs = Counter()
         self.py = {}  # rel -> parsed Python module facts
+        self.js = {}  # rel -> [(line, kind, name, node)] for JavaScript and TypeScript
         self.bases = {}  # class node -> base class nodes the graph resolved
         self.md = {}  # rel -> [(line, section node)]
         self.tables = {}  # table name -> table nodes
@@ -418,8 +422,9 @@ JS_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 
 
 def defs_from(b, rel, text, patterns):
+    """Add the definitions the patterns find; returns [(line, kind, name, node)]."""
     fid = b.file_node(rel)
-    found = []
+    found, out = [], []
     for pat, kind in patterns:
         for m in pat.finditer(text):
             found.append((m.start(), kind, m.group(1)))
@@ -427,10 +432,12 @@ def defs_from(b, rel, text, patterns):
         line = line_at(text, start)
         nid = b.node(kind, name, rel, line)
         b.edge("defines", fid, nid, "EXTRACTED", rel, line, "defines " + name)
+        out.append((line, kind, name, nid))
+    return out
 
 
 def js_collect(b, rel, text):
-    defs_from(b, rel, text, JS_DEFS)
+    b.js.setdefault(rel, defs_from(b, rel, text, JS_DEFS))
 
 
 def js_target(b, rel, spec):
@@ -445,6 +452,21 @@ def js_target(b, rel, spec):
     return next((c for c in cands if c in b.tracked), None)
 
 
+JS_NAMED_IMPORT = re.compile(r"""\bimport\s+(?:type\s+)?(?:[A-Za-z_$][\w$]*\s*,\s*)?\{([^}]*)\}\s*"""
+                             r"""from\s*(['"])([^'"\n]+)\2""")
+JS_CALL = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?:<[^<>()]*>)?\s*\(")
+JS_NOT_CALLS = {"if", "for", "while", "switch", "catch", "function", "return", "typeof", "new",
+                "await", "super", "import", "require", "yield", "void", "delete", "in", "of"}
+
+
+def js_strip(text):
+    """The text with comments and string contents blanked out, line numbers kept."""
+    def blank(m):
+        return re.sub(r"[^\n]", " ", m.group(0))
+    return re.sub(r"/\*.*?\*/|//[^\n]*|'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"|`(?:\\.|[^`\\])*`",
+                  blank, text, flags=re.S)
+
+
 def js_resolve(b, rel, text):
     fid = b.file_node(rel)
     for m in JS_IMPORT.finditer(text):
@@ -452,6 +474,42 @@ def js_resolve(b, rel, text):
         if target:
             b.edge("imports", fid, b.file_node(target), "EXTRACTED", rel, line_at(text, m.start()),
                    "imports '%s'" % m.group(2))
+    js_calls(b, rel, text)
+
+
+def js_calls(b, rel, text):
+    """Calls by name: to a function defined at the top of this file, or imported from
+    another file of the project by name. INFERRED: a pattern, not a syntax tree."""
+    defs = b.js.get(rel, [])
+    known = {name: nid for _, kind, name, nid in defs if kind == "function"}
+    for m in JS_NAMED_IMPORT.finditer(text):
+        target = js_target(b, rel, m.group(3))
+        if not target:
+            continue
+        theirs = {name: nid for _, kind, name, nid in b.js.get(target, []) if kind == "function"}
+        for item in m.group(1).split(","):
+            item = item.strip()
+            if not item or item.startswith("type "):
+                continue
+            src, _, local = item.partition(" as ")
+            src, local = src.strip(), (local or src).strip()
+            if src in theirs and local not in known:
+                known[local] = theirs[src]
+    if not known:
+        return
+    starts = sorted((line, nid, name) for line, kind, name, nid in defs if kind == "function")
+    fid = b.file_node(rel)
+    clean = js_strip(text)
+    for m in JS_CALL.finditer(clean):
+        name = m.group(1)
+        if name in JS_NOT_CALLS or name not in known:
+            continue
+        line = line_at(clean, m.start())
+        here = [d for d in starts if d[0] <= line]
+        if here and here[-1][0] == line and here[-1][2] == name:
+            continue  # the definition's own line: `function name(`
+        source = here[-1][1] if here else fid
+        b.edge("calls", source, known[name], "INFERRED", rel, line, "calls %s" % name)
 
 
 GO_DEFS = [

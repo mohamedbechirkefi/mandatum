@@ -10,10 +10,11 @@ import subprocess
 import sys
 import tempfile
 
-from . import __version__, debt, gates, graph, release, state, trace
+from . import __version__, amend, debt, gates, graph, pushlock, release, state, trace
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEMPLATES = os.path.join(PLUGIN_ROOT, "templates")
+BIN_PATH = os.path.join(PLUGIN_ROOT, "bin", "mandatum")
 # template file -> destination inside .mandatum/
 SCAFFOLD = [
     ("STATUS.md", "STATUS.md"), ("DECISIONS.md", "DECISIONS.md"), ("CLAIMS.md", "CLAIMS.md"),
@@ -73,6 +74,8 @@ def cmd_init(args):
         made.append(dst)
     print("Mandatum ready at %s" % os.path.join(root, state.DIR))
     print("Created: %s" % (", ".join(made) if made else "nothing (already initialised)"))
+    if not args.no_lock and pushlock.status(root) != "no-git":
+        print(pushlock.install(root, BIN_PATH)[1])
     print("Next: /mandatum:start writes the charter with the owner.")
 
 
@@ -84,8 +87,20 @@ def cmd_status(args):
     print(state.brief(root, cfg))
 
 
+def refuse_personal(text, args):
+    """Stop before a record is written with an e-mail address, a local path or a secret
+    in it: the records are published with the project."""
+    hits = release.personal_data(text or "")
+    if hits and not getattr(args, "allow_personal", False):
+        sys.exit("Not recorded: the text holds %s. The records in .mandatum/ are published with "
+                 "the project, so write it without them (say \"the owner's address\", or a path "
+                 "relative to the project). If the owner wants it recorded as it is, add "
+                 "--allow-personal." % ", ".join("`%s`" % h for h in hits[:5]))
+
+
 def cmd_decision(args):
     root = need_root()
+    refuse_personal(args.title, args)
     print("%s appended to %s; fill in its fields."
           % (state.new_decision(root, args.title), state.path(root, "DECISIONS.md")))
 
@@ -96,6 +111,7 @@ def cmd_journal(args):
         body = sys.stdin.read()
     elif args.body is not None:
         body = args.body
+    refuse_personal(body, args)
     root = need_root()
     p = state.new_journal(root, args.slug, body)
     print(p)
@@ -121,18 +137,21 @@ def cmd_handoff(args):
     if args.check:
         # The verification runs here, so the handoff records its real result, not a claim.
         root = need_root()
+        refuse_personal(" ".join(args.note), args)
         run = subprocess.run(args.check, shell=True, cwd=os.getcwd(), capture_output=True, text=True)
         output = (run.stdout + run.stderr).rstrip("\n")
         tail = output.split("\n")[-25:]
         print("\n".join(tail))
         last = next((l.strip() for l in reversed(tail) if l.strip()), "(no output)")
         note = " ".join(args.note).strip()
-        evidence = "Check `%s`: exit %d, last line \"%s\"." % (args.check, run.returncode, last[:200])
+        evidence = "Check `%s`: exit %d, last line \"%s\"." % (
+            release.scrub_paths(args.check), run.returncode, release.scrub_paths(last)[:200])
         hid = state.write_handoff(root, (note + " " if note else "") + evidence)
         print("Handoff recorded in STATUS.md with the check's result%s." % (
             " (previous one archived as %s)" % hid if hid else ""))
         sys.exit(run.returncode)
     if args.note:
+        refuse_personal(" ".join(args.note), args)
         hid = state.write_handoff(need_root(), " ".join(args.note))
         print("Handoff recorded in STATUS.md%s." % (" (previous one archived as %s)" % hid
                                                    if hid else ""))
@@ -429,6 +448,63 @@ def cmd_debt(args):
         print("Ledger written to %s." % os.path.relpath(p))
 
 
+def cmd_amend(args):
+    root = need_root()
+    if args.action == "list":
+        items = amend.load(root)
+        if not items:
+            print("No amendment proposals.")
+        for i in items:
+            print("%s (%s, %s): %s\n  replace: %s\n  with:    %s" % (
+                i["id"], i["date"], i["status"], i["why"], i["old"], i["new"]))
+        return
+    if args.action == "apply":
+        if len(args.rest) != 1:
+            sys.exit("Usage: mandatum amend apply <P-id>   (the owner's command)")
+        try:
+            aid = amend.apply(root, args.rest[0])
+        except ValueError as exc:
+            sys.exit("Not applied: %s." % exc)
+        print("Applied: the charter now carries amendment %s." % aid)
+        return
+    if len(args.rest) != 2:
+        sys.exit("Usage: mandatum amend \"<exact text in CHARTER.md>\" \"<replacement>\" "
+                 "\"<why>\"")
+    old, (new, why) = args.action, args.rest
+    refuse_personal(" ".join((old, new, why)), args)
+    try:
+        pid = amend.propose(root, old, new, why)
+    except ValueError as exc:
+        sys.exit("Not proposed: %s." % exc)
+    print("Proposed as %s. The owner applies it with `mandatum amend apply %s`; record it in "
+          "the gate ledger with `mandatum gate OWNER \"apply charter amendment %s: %s\"`."
+          % (pid, pid, pid, why))
+
+
+def cmd_lock(args):
+    root = state.find_root() or os.getcwd()
+    if args.action == "install":
+        ok, msg = pushlock.install(root, BIN_PATH)
+        print(msg)
+        sys.exit(0 if ok else 1)
+    st = pushlock.status(root)
+    print({"installed": "push lock: installed (%s)" % pushlock.hook_path(root),
+           "foreign": "push lock: NOT installed; another pre-push hook is there (%s)"
+                      % pushlock.hook_path(root),
+           "absent": "push lock: not installed. `mandatum lock install` adds it",
+           "no-git": "push lock: not a git repository"}[st])
+    sys.exit(0 if st == "installed" else 1)
+
+
+def cmd_prepush(args):
+    """Run by the git pre-push hook: reads git's ref lines on stdin."""
+    lines = [l for l in sys.stdin.read().splitlines() if l.strip()]
+    ok, msg = pushlock.check(os.getcwd(), args.remote, args.url, lines)
+    if not ok:
+        print(msg, file=sys.stderr)
+    sys.exit(0 if ok else 1)
+
+
 def cmd_doctor(args):
     problems = []
     root = state.find_root()
@@ -492,6 +568,13 @@ def cmd_doctor(args):
         print("gates: %s" % ", ".join("%s=%s" % kv for kv in sorted(cfg["gates"].items())))
         print("frozen: %s" % (", ".join(cfg.get("frozen", [])) or "nothing"))
         print("standing grants: %d" % len(state.load_grants(root)))
+        lock = pushlock.status(root)
+        print("push lock: %s" % {"installed": "installed (git refuses pushes from Claude Code "
+                                              "that the gate did not clear)",
+                                 "foreign": "not installed: another pre-push hook is there; "
+                                            "`mandatum lock install` says how to chain it",
+                                 "absent": "not installed; `mandatum lock install` adds it",
+                                 "no-git": "no git repository"}[lock])
     if problems:
         print("DOCTOR: %d problem%s: %s" % (len(problems), "" if len(problems) == 1 else "s",
                                             "; ".join(problems)))
@@ -506,14 +589,37 @@ def build_parser():
     p = sub.add_parser("init", help="create .mandatum/ in a project (never overwrites)")
     p.add_argument("path", nargs="?", default=".")
     p.add_argument("--name")
+    p.add_argument("--no-lock", action="store_true",
+                   help="do not install the git pre-push lock")
     p.set_defaults(fn=cmd_init)
+    p = sub.add_parser("amend", help="propose an exact charter edit (session), or apply one "
+                                     "(owner): amend \"<old>\" \"<new>\" \"<why>\" | list | "
+                                     "apply <P-id>")
+    p.add_argument("action")
+    p.add_argument("rest", nargs="*")
+    p.add_argument("--allow-personal", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(fn=cmd_amend)
+    p = sub.add_parser("lock", help="the git pre-push lock: refuses a push from Claude Code "
+                                    "that the gate did not clear")
+    p.add_argument("action", nargs="?", choices=("status", "install"), default="status")
+    p.set_defaults(fn=cmd_lock)
+    p = sub.add_parser("prepush", help=argparse.SUPPRESS)
+    p.add_argument("remote")
+    p.add_argument("url", nargs="?", default="")
+    p.set_defaults(fn=cmd_prepush)
     sub.add_parser("status", help="print the session brief").set_defaults(fn=cmd_status)
     p = sub.add_parser("decision", help="append a decision with the next free id")
     p.add_argument("title")
+    p.add_argument("--allow-personal", action="store_true",
+                   help="record the text even though it holds an e-mail address, a local path "
+                        "or a secret (the owner's call)")
     p.set_defaults(fn=cmd_decision)
     p = sub.add_parser("journal", help="create a journal entry from the template, or write a "
                                        "whole entry at once with --body")
     p.add_argument("slug")
+    p.add_argument("--allow-personal", action="store_true",
+                   help="record the text even though it holds an e-mail address, a local path "
+                        "or a secret (the owner's call)")
     p.add_argument("--body", help="the entry's text, or - to read it from standard input; the "
                                   "date and commit are stamped above it")
     p.set_defaults(fn=cmd_journal)
@@ -524,6 +630,9 @@ def build_parser():
     p = sub.add_parser("handoff", help="archive the current handoff; with a note, also write "
                                        "the new one in its place")
     p.add_argument("note", nargs="*", help="the new handoff, in one line or a few")
+    p.add_argument("--allow-personal", action="store_true",
+                   help="record the text even though it holds an e-mail address, a local path "
+                        "or a secret (the owner's call)")
     p.add_argument("--check", metavar="COMMAND", help="run this verification first and record "
                    "its exit code and last line in the handoff; exits with its exit code")
     p.set_defaults(fn=cmd_handoff)

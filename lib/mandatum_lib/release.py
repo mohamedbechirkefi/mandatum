@@ -14,6 +14,39 @@ EMAIL_OK = re.compile(r"(noreply|no-reply|example\.(com|org|net)|@users\.noreply
                       r"@\d+x\.(png|jpg|webp)|\.(png|jpg|svg|webp|gif)$)", re.I)
 HOME = re.compile(r"(/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|[A-Za-z]:\\\\?Users\\\\?[A-Za-z0-9._-]+)")
 HOME_OK = re.compile(r"/(Users|home)/(me|you|user|username|name|runner|ubuntu|shared|<[^>]+>|\$\w+)/", re.I)
+TEMP = re.compile(r"(?<![\w./:~-])(?:/private)?/(?:tmp|var/folders)/[^\s'\"`)\]]+")
+
+
+def personal_data(text):
+    """What in a piece of text should not go into a record that is published with the
+    project: e-mail addresses, home-directory paths, temporary paths of this machine and
+    secrets. Returns the hits, each as found."""
+    hits = []
+    for m in EMAIL.finditer(text):
+        if not EMAIL_OK.search(m.group(0)):
+            hits.append(m.group(0))
+    for m in HOME.finditer(text):
+        if not HOME_OK.search(m.group(0)):
+            hits.append(m.group(0))
+    hits += [m.group(0) for m in TEMP.finditer(text)]
+    for name, rx in SECRETS:
+        if rx.search(text):
+            hits.append("a %s" % name)
+    return list(dict.fromkeys(hits))
+
+
+def scrub_paths(text):
+    """The text with home and temporary paths shortened, and e-mail addresses and secrets
+    replaced by `<redacted>`, for evidence that is recorded as it was produced (a check's
+    command and last line)."""
+    text = HOME.sub(lambda m: m.group(0) if HOME_OK.search(m.group(0)) else "~/", text)
+    text = TEMP.sub("<tmp>", text)
+    text = EMAIL.sub(lambda m: m.group(0) if EMAIL_OK.search(m.group(0)) else "<redacted>", text)
+    for _, rx in SECRETS:
+        text = rx.sub("<redacted>", text)
+    return text
+
+
 SECRETS = [
     ("private key", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----")),
     ("GitHub token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{40,}\b")),

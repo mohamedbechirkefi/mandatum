@@ -55,4 +55,4 @@ read; "no findings" from reading only the diff is not a review.
 
 Fix nothing in this skill unless the owner asks. When fixing, use `/mandatum:build`, one
 finding at a time, each with its check. For a second opinion with fresh context, hand
-the change to the `refuter` agent.
+the change to the `refuter` agent, and wait for its report in the foreground.
