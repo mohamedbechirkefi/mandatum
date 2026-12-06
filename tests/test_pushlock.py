@@ -134,8 +134,9 @@ class Records(ProjectCase):
         self.assertNotIn("%s: %s:" % (state.today(), state.today()), text)
 
     def test_check_evidence_has_paths_shortened(self):
-        self.run_cli("handoff", "--check", "echo at %s/x and /private/tmp/y/z" %
-                     os.path.expanduser("~"), "ran it")
+        # A fixed home path: a CI runner's own home (/home/runner) counts as a placeholder.
+        self.run_cli("handoff", "--check", "echo at %s and /private/tmp/y/z" %
+                     HOME_FILE.replace("notes.md", "x"), "ran it")
         text = state.read(state.path(self.root, "STATUS.md"))
         self.assertIn("at ~/x and <tmp>", text)
         self.assertFalse(release.personal_data(text.split("## Handoff")[1]))
