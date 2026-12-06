@@ -77,7 +77,7 @@ class PushLock(ProjectCase):
                             "the ticket names the commit the gate saw")
 
     def test_expired_ticket_is_refused(self):
-        pushlock.issue("git push origin main:main", self.root, "allow", now=0)
+        pushlock.on_tool_call("git push origin main:main", self.root, "allow", now=0)
         self.assertNotEqual(self.claude_push("main:main").returncode, 0)
 
     def test_another_pre_push_hook_is_never_overwritten(self):
@@ -139,3 +139,95 @@ class Records(ProjectCase):
         text = state.read(state.path(self.root, "STATUS.md"))
         self.assertIn("at ~/x and <tmp>", text)
         self.assertFalse(release.personal_data(text.split("## Handoff")[1]))
+
+
+class LockReview(PushLock):
+    """Findings of the 0.3.0 review, each pinned."""
+
+    def ok(self, *refspecs, flags=()):
+        env = dict(owner_env(), CLAUDECODE="1", PATH=os.path.dirname(BIN) + os.pathsep +
+                   os.environ.get("PATH", ""))
+        return subprocess.run(["git", "-C", self.root, "push", "-q"] + list(flags) +
+                              ["origin"] + list(refspecs), capture_output=True, text=True,
+                              env=env).returncode == 0
+
+    def gate_cmd(self, command):
+        self.gate(command)
+
+    def test_a_declined_push_leaves_no_ticket_for_a_script(self):
+        self.gate("git push origin main:main")      # asked; the owner says no
+        self.gate("bash push.sh")                    # the next tool call
+        self.assertFalse(self.ok("main:main"))
+        self.assertFalse(self.remote_has("main"))
+
+    def test_bulk_tags_ticket_covers_every_tag_and_nothing_else(self):
+        git(self.root, "push", "-q", "origin", "main:main")
+        git(self.root, "branch", "feat")
+        git(self.root, "push", "-q", "origin", "feat:feat")
+        git(self.root, "tag", "v3")
+        git(self.root, "tag", "v4")
+        self.gate("git push --tags origin")
+        self.assertTrue(self.ok(flags=("--tags",)))
+        self.assertTrue(self.remote_has("refs/tags/v3") and self.remote_has("refs/tags/v4"))
+        self.gate("git push --tags origin")
+        self.assertFalse(self.ok(":feat"), "a tags ticket never covers a delete")
+        self.assertTrue(self.remote_has("refs/heads/feat"))
+
+    def test_an_approved_delete_passes(self):
+        git(self.root, "branch", "feat")
+        git(self.root, "push", "-q", "origin", "feat:feat")
+        self.gate("git push --delete origin feat")
+        self.assertTrue(self.ok("feat", flags=("--delete",)))
+        self.assertFalse(self.remote_has("refs/heads/feat"))
+
+    def test_an_annotated_tag_passes(self):
+        git(self.root, "tag", "-a", "v1", "-m", "release")
+        self.gate("git push origin refs/tags/v1:refs/tags/v1")
+        self.assertTrue(self.ok("refs/tags/v1:refs/tags/v1"))
+
+    def test_option_values_are_not_the_remote(self):
+        subprocess.run(["git", "-C", self.remote, "config", "receive.advertisePushOptions",
+                        "true"], check=True)
+        self.gate("git push -o ci.skip origin main:main")
+        self.assertTrue(self.ok("main:main", flags=("-o", "ci.skip")))
+
+    def test_a_branch_ticket_does_not_cover_a_tag_of_the_same_name(self):
+        git(self.root, "tag", "main2")
+        git(self.root, "branch", "main2")
+        self.gate("git push origin main:main2")
+        self.assertFalse(self.ok("refs/tags/main2:refs/tags/main2"))
+
+    def test_an_ordinary_ticket_does_not_cover_a_force_push(self):
+        git(self.root, "push", "-q", "origin", "main:main")
+        with open(os.path.join(self.root, "a.txt"), "a") as fh:
+            fh.write("x\n")
+        git(self.root, "commit", "-qam", "two")
+        git(self.root, "push", "-q", "origin", "main:main")
+        git(self.root, "reset", "-q", "--hard", "HEAD~1")
+        with open(os.path.join(self.root, "a.txt"), "a") as fh:
+            fh.write("y\n")
+        git(self.root, "commit", "-qam", "other")
+        self.gate("git push origin main:main")
+        self.assertFalse(self.ok("+main:main"), "the ticket was for an ordinary push")
+        self.gate("git push --force origin main:main")
+        self.assertTrue(self.ok("main:main", flags=("--force",)))
+
+    def test_one_push_run_uses_up_the_tickets(self):
+        self.gate("git push origin main:main")
+        git(self.root, "branch", "side")
+        self.assertFalse(self.ok("side:side"))
+        self.assertFalse(self.ok("main:main"), "the refused run used the ticket up")
+
+
+class RecordsReview(Records):
+    def test_check_evidence_redacts_secrets_and_addresses(self):
+        token = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789AB"
+        self.run_cli("handoff", "--check", "echo %s %s" % (token, ADDR), "done")
+        text = state.read(state.path(self.root, "STATUS.md"))
+        self.assertNotIn(token, text)
+        self.assertNotIn(ADDR, text)
+        self.assertIn("<redacted>", text)
+
+    def test_tmp_inside_other_paths_is_not_personal(self):
+        self.assertEqual(release.personal_data("Cache in build/tmp/cache; see "
+                                               "https://example.com/tmp/x"), [])

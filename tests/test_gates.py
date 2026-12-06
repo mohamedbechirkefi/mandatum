@@ -1128,3 +1128,53 @@ class PushLockGate(Classify):
                         "git config --get core.hooksPath"]:
             with self.subTest(command=command):
                 self.assertEqual(self.rules_of(command), [])
+
+
+class LockGateReview(Classify):
+    """Findings of the 0.3.0 review on the gate side, each pinned."""
+
+    def test_more_ways_around_the_lock_ask(self):
+        for command in [
+            "git config core.hookspath /dev/null",
+            "git config --get core.hooksPath; git config core.hooksPath /dev/null",
+            "unset 'CLAUDECODE'", "unset \"CLAUDECODE\"",
+            "env -i PATH=$PATH bash deploy.sh",
+            "env -u 'CLAUDECODE' git push origin main:main",
+            "export -n CLAUDECODE",
+            "GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/x git push origin main:main",
+            "git -c Core.HooksPath=/x push origin main:main",
+            "echo x >> .git/config",
+        ]:
+            with self.subTest(command=command):
+                self.assertIn("OWNER", self.gates_of(command))
+
+    def test_mentions_in_messages_are_not_lock_changes(self):
+        for command in ['echo "set core.hooksPath in your config"',
+                        'git commit -m "doc: explain --no-verify and push"',
+                        "CLAUDECODE=1 npm test"]:
+            with self.subTest(command=command):
+                self.assertEqual(self.rules_of(command), [])
+
+    def test_inline_writes_the_review_found_still_ask(self):
+        for command in [
+            "python3 -c \"f=open('.mandatum/config.json', encoding='utf-8', mode='w');"
+            "print('{}', file =f)\"",
+            "python3 -c \"from pathlib import Path;Path('.mandatum/config.json').open('w')\"",
+            "python3 -c \"import io;io.FileIO('.mandatum/config.json','w')\"",
+            "python3 -c \"import sys;sys.stdout=open('.mandatum/config.json', newline='', "
+            "mode='w')\"",
+            "python3 -c \"import fileinput;fileinput.input('.mandatum/config.json', "
+            "inplace=True)\"",
+            "python3 -c \"import sqlite3;sqlite3.connect('.mandatum/config.json')\"",
+            "perl -e 'open F, \"+<\", \".mandatum/config.json\"; print F \"{}\"'",
+            "ruby -e \"File.new('.mandatum/config.json','w').puts('{}')\"",
+            "node -e \"require('fs').appendFileSync('.mandatum/config.json','x')\"",
+            "node -e \"require('fs').openSync('.mandatum/config.json','w')\"",
+        ]:
+            with self.subTest(command=command):
+                self.assertIn("OWNER", self.gates_of(command))
+
+    def test_push_options_with_values(self):
+        self.assertEqual(gates.push_positional(["-o", "ci.skip", "origin", "main:main"]),
+                         ["origin", "main:main"])
+        self.assertEqual(gates.push_positional(["--repo=up", "main:main"]), ["up", "main:main"])

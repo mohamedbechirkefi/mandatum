@@ -69,3 +69,25 @@ class Amend(ProjectCase):
                                                    "names the limits"))
         self.assertEqual(aid, "A-3")
         self.assertLess(self.charter().index("**A-2"), self.charter().index("**A-3"))
+
+
+class AmendReview(Amend):
+    def test_the_same_text_can_be_amended_twice(self):
+        amend.apply(self.root, amend.propose(self.root, "## Scope", "## Scope v2", "first"))
+        pid = amend.propose(self.root, "## Scope v2", "## Scope v3", "second")
+        self.assertEqual(amend.apply(self.root, pid), "A-2")
+        self.assertIn("## Scope v3", self.charter())
+
+    def test_the_owner_question_shows_the_edit(self):
+        amend.propose(self.root, "## Scope", "## Scope and limits", "names the limits")
+        cfg = state.load_config(self.root)[0]
+        reason = gates.classify_command("mandatum amend apply P-001", self.root, cfg,
+                                        self.root)[0].reason
+        self.assertIn("`## Scope` with `## Scope and limits`", reason)
+
+    def test_proposals_are_protected_once_the_charter_is_approved(self):
+        cfg = state.load_config(self.root)[0]
+        self.assertIn("OWNER", [f.gate for f in gates.classify_write(
+            state.path(self.root, "sheets", "amendments.json"), self.root, cfg, self.root)])
+        self.assertIn("OWNER", [f.gate for f in gates.classify_command(
+            "echo '[]' > .mandatum/sheets/amendments.json", self.root, cfg, self.root)])

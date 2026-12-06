@@ -197,14 +197,16 @@ push, however it was started:
 
 - A push from your own terminal always goes through.
 - A push from a Claude Code shell (Claude Code sets `CLAUDECODE` there) goes through only
-  if the gate allowed that exact push, or asked you about it, a moment before. The gate
-  leaves a ticket in `.git/` naming the remote, the branch and the commit, and the push
-  uses it up.
+  if the gate allowed that exact push, or asked you about it, in the same tool call. The
+  gate leaves a ticket in `.git/` naming the remote, the full ref, the commit and whether
+  it may force; the next tool call removes it, so a push you declined cannot be run later
+  from a script, and one push run uses up that remote's tickets.
 - Anything else is refused by git, with a message that says how to make the push
   visible.
 
-The visible ways around it (`--no-verify`, `core.hooksPath`, unsetting `CLAUDECODE`,
-editing the hook or its tickets) reach the OWNER gate. An existing `pre-push` hook is
+The visible ways around it (`--no-verify`, `core.hooksPath` in any spelling, unsetting or
+emptying `CLAUDECODE`, `env -i`, editing the hook, its tickets or `.git/config`) reach the
+OWNER gate. An existing `pre-push` hook is
 never overwritten; `mandatum lock install` prints the one line that chains the lock into
 it.
 
@@ -376,9 +378,10 @@ Known limits of the design:
   mistakes and drift. It does not contain an adversary. Use Claude Code's own
   permissions and sandboxing for that.
 - **The push lock has the same limit at its edges.** A script the gate never sees can
-  still unset `CLAUDECODE` or pass `--no-verify`; only the visible forms are asked. While
-  a push question waits for your answer, its ticket is valid for five minutes, so a
-  hidden push of exactly that commit to exactly that branch in that window would pass.
+  still unset `CLAUDECODE` or pass `--no-verify`; only the visible forms are asked. A
+  ticket lasts until the next tool call, so a script run inside the very command the gate
+  cleared could reuse it for that exact push. Two commands run in parallel, one of them a
+  push, can see the push refused; run the push on its own.
 - **Frozen paths are matched in the command text.** A script that opens the file
   itself and a path built from a variable are not seen.
   [docs/CONFIG.md](docs/CONFIG.md) lists what is.

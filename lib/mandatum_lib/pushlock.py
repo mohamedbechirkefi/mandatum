@@ -3,10 +3,13 @@ Mandatum's gate cleared that exact push.
 
 The gate hook reads a command's text, so a push made from inside a script, or assembled
 at run time, can get past it. Git runs `pre-push` for every push, however it was started.
-When the gate allows a push or puts it to the owner, it writes a ticket naming the remote,
-the destination ref and the commit; the git hook lets a push from a Claude Code shell
-(where `CLAUDECODE` is set) through only when every ref it sends matches a ticket, and
-uses the tickets up. Pushes from the owner's own terminal are never stopped.
+When the gate allows a push or puts it to the owner, it writes a ticket naming the
+command, the remote, the full destination ref, the object sent and whether the push may
+force. A ticket lives for one tool call: the next tool call, whatever it is, removes it,
+so a push the owner declined cannot be run later from a script. The git hook lets a push
+from a Claude Code shell (where `CLAUDECODE` is set) through only when every ref it sends
+matches a ticket, and any push run removes that remote's tickets, whether it passed or
+not. Pushes from the owner's own terminal are never stopped.
 
 Tickets live in the repository's git directory, never in the working tree, so they are
 never committed.
@@ -20,8 +23,7 @@ from . import gates
 
 MARK = "# mandatum push lock"
 ZERO = "0" * 40
-TTL_ALLOW = 120   # seconds: the push runs right after the gate allows it
-TTL_ASK = 300     # seconds: the owner may take a moment to answer the question
+TTL = 600  # seconds; an upper bound only: the next tool call removes a ticket first
 
 HOOK = """#!/bin/sh
 %s (installed by `mandatum init` or `mandatum lock install`; delete this file to remove it)
@@ -86,13 +88,6 @@ def install(root, bin_path):
     return True, "push lock installed at %s" % p
 
 
-def _short(ref):
-    for pre in ("refs/heads/", "refs/tags/"):
-        if ref.startswith(pre):
-            return ref[len(pre):]
-    return ref
-
-
 def _tickets_file(base):
     return _git_path(base, "mandatum-push-tickets.json")
 
@@ -107,15 +102,31 @@ def _load(path, now):
 
 
 def _save(path, items):
+    if not items:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(items, fh)
     os.replace(tmp, path)
 
 
+def _full_ref(base, src, dst):
+    """The ref the remote will update, in full (refs/heads/x or refs/tags/x)."""
+    if dst.startswith("refs/"):
+        return dst
+    if _git(base, "rev-parse", "--verify", "-q", "refs/tags/" + src) is not None and \
+            _git(base, "rev-parse", "--verify", "-q", "refs/heads/" + src) is None:
+        return "refs/tags/" + dst
+    return "refs/heads/" + dst
+
+
 def pushes_in(command, cwd):
-    """(base, remote, [(dst, sha)]) for each `git push` in a command. A bulk push
-    (`--tags`, `--all`, `--mirror`) or a refspec that cannot be resolved gives ("*", "*")."""
+    """(base, remote, forced, [(ref, object)]) for each `git push` in a command. A ref
+    ending in `/*` stands for a bulk push of that namespace; object "delete" is a delete."""
     out = []
     for _, seg in gates._split(command):
         cmd, args, _ = gates.normalise(seg)
@@ -125,37 +136,78 @@ def pushes_in(command, cwd):
         if sub != "push":
             continue
         base = gates._git_base(args, cwd)
-        pos = gates._positional(rest)
-        remote = pos[0] if pos else ""
-        bulk = any(a in ("--all", "--tags", "--mirror", "--follow-tags") for a in rest)
+        pos = gates.push_positional(rest)
+        flags = [a for a in rest if a.startswith("-")]
+        forced = any(f in ("-f", "--force", "--mirror") or f.startswith("--force") for f in flags)
+        deleting = "--delete" in flags or "-d" in flags
+        remote = pos[0] if pos else (_git(base, "config", "branch.%s.remote" % (
+            _git(base, "symbolic-ref", "--short", "-q", "HEAD") or "")) or "origin")
         refs = []
         for spec in pos[1:]:
+            forced = forced or spec.startswith("+")
             src, _, dst = spec.lstrip("+").partition(":")
             dst = dst or src
-            if not src:
-                refs.append((_short(dst), "delete"))
+            if deleting or not src:
+                refs.append((_full_ref(base, dst, dst), "delete"))
                 continue
-            sha = _git(base, "rev-parse", src + "^{}") or _git(base, "rev-parse", src)
-            refs.append((_short(dst), sha or "*"))
-        if bulk or not refs:
+            obj = _git(base, "rev-parse", "--verify", "-q", src) or "*"
+            refs.append((_full_ref(base, src, dst), obj))
+        if "--mirror" in flags:
             refs.append(("*", "*"))
-        out.append((base, remote, refs))
+        if "--all" in flags or "--branches" in flags or not pos[1:] and not refs:
+            refs.append(("refs/heads/*", "*"))
+        if "--tags" in flags or "--follow-tags" in flags:
+            refs.append(("refs/tags/*", "*"))
+        out.append((base, remote, forced, refs))
     return out
 
 
-def issue(command, cwd, verdict, now=None):
-    """Record tickets for the pushes in a command the gate allowed or put to the owner."""
+def on_tool_call(command, cwd, verdict, now=None):
+    """Called by the gate hook for every tool call: removes the tickets of earlier calls,
+    then records tickets for the pushes in this command if the gate allowed it or asked
+    the owner about it."""
     now = time.time() if now is None else now
-    ttl = TTL_ALLOW if verdict == "allow" else TTL_ASK
-    for base, remote, refs in pushes_in(command, cwd):
-        path = _tickets_file(base)
-        if path is None or not remote:
-            continue
-        items = _load(path, now)
-        for dst, sha in refs:
-            items.append({"remote": remote, "dst": dst, "sha": sha, "verdict": verdict,
-                          "expires": now + ttl})
-        _save(path, items)
+    # Every ticket file written for an earlier call is listed beside this repository, so
+    # a ticket left in another repository (`git -C other push`) is removed too.
+    reg = _git_path(cwd, "mandatum-push-ticket-files.json")
+    try:
+        with open(reg, encoding="utf-8") as fh:
+            earlier = json.load(fh)
+    except (OSError, ValueError, TypeError):
+        earlier = []
+    for p in set(earlier + [_tickets_file(cwd) or ""]):
+        if p and os.path.exists(p):
+            _save(p, [])
+    written = []
+    if command and verdict in ("allow", "ask"):
+        for base, remote, forced, refs in pushes_in(command, cwd):
+            p = _tickets_file(base)
+            if p is None or not remote:
+                continue
+            items = _load(p, now)
+            for ref, obj in refs:
+                items.append({"command": command, "remote": remote, "ref": ref, "object": obj,
+                              "forced": forced, "verdict": verdict, "expires": now + TTL})
+            _save(p, items)
+            written.append(p)
+    if reg and (written or earlier):
+        if written:
+            with open(reg, "w", encoding="utf-8") as fh:
+                json.dump(sorted(set(written)), fh)
+        else:
+            try:
+                os.remove(reg)
+            except OSError:
+                pass
+
+
+def _matches(t, ref, want):
+    pat = t.get("ref", "")
+    if pat == "*":
+        return True  # --mirror: every ref, deletes included, and the owner was asked
+    if pat.endswith("/*"):
+        return ref.startswith(pat[:-1]) and want != "delete"
+    return pat == ref and t.get("object") in ("*", want)
 
 
 def check(base, remote_name, remote_url, lines, now=None):
@@ -165,30 +217,29 @@ def check(base, remote_name, remote_url, lines, now=None):
     path = _tickets_file(base)
     items = _load(path, now) if path else []
     names = {remote_name, remote_url}
-    used, missing = set(), []
+    mine = [t for t in items if t.get("remote") in names]
+    missing = []
     for line in lines:
         parts = line.split()
         if len(parts) < 4:
             continue
-        _, local_sha, remote_ref, _ = parts[:4]
-        dst = _short(remote_ref)
+        _, local_sha, remote_ref, remote_sha = parts[:4]
         want = "delete" if local_sha == ZERO else local_sha
-        hit = None
-        for i, t in enumerate(items):
-            if i in used or t.get("remote") not in names:
-                continue
-            if t.get("dst") in ("*", dst) and t.get("sha") in ("*", want):
-                hit = i
-                break
+        hit = next((t for t in mine if _matches(t, remote_ref, want)), None)
+        if hit is not None and want != "delete" and remote_sha != ZERO and not hit.get("forced"):
+            # A ticket for an ordinary push does not cover overwriting the remote's history.
+            ancestor = subprocess.run(["git", "-C", base, "merge-base", "--is-ancestor",
+                                       remote_sha, local_sha], capture_output=True).returncode
+            if ancestor != 0:
+                hit = None
         if hit is None:
-            missing.append("%s at %s" % (dst, local_sha[:7]))
-        else:
-            used.add(hit)
+            missing.append("%s at %s" % (remote_ref, local_sha[:7]))
+    # One push run uses up this remote's tickets, whether it passed or not.
+    if path:
+        _save(path, [t for t in items if t not in mine])
     if missing:
         return False, ("Mandatum push lock: this push from Claude Code was not cleared by the "
                        "gate (%s to %s). Run the push as its own visible command so the owner "
                        "sees it, or push from your own terminal." % (", ".join(missing),
                                                                       remote_name))
-    if path and used:
-        _save(path, [t for i, t in enumerate(items) if i not in used])
     return True, ""

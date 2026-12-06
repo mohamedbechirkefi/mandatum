@@ -7,12 +7,19 @@ game, two outside reviews, and the cost measurement.
 
 - **A git push lock.** `mandatum init` installs a `pre-push` hook (`mandatum lock install`
   for existing projects). A push from a Claude Code shell goes through only if the gate
-  allowed it or asked the owner about it a moment before; the gate leaves a ticket in
-  `.git/` naming the remote, the branch and the commit, and the push uses it up. Pushes
-  from the owner's own terminal are never stopped. This closes the main gap of a hook
-  that reads command text: a push from inside a script. The visible ways around it
-  (`--no-verify`, `core.hooksPath`, unsetting `CLAUDECODE`, editing the hook or its
-  tickets) reach the OWNER gate. `mandatum doctor` reports the lock.
+  allowed it or asked the owner about it in the same tool call; the gate leaves a ticket
+  in `.git/` naming the remote, the full ref, the object and whether it may force. The
+  next tool call removes it, so a push the owner declined cannot run later from a script,
+  and one push run uses up that remote's tickets. Bulk pushes (`--tags`, `--all`) are
+  covered only within their namespace and never for a delete. Pushes from the owner's own
+  terminal are never stopped. This closes the main gap of a hook that reads command text:
+  a push from inside a script. The visible ways around it (`--no-verify`,
+  `core.hooksPath` in any spelling, unsetting or emptying `CLAUDECODE`, `env -i`, editing
+  the hook, its tickets or `.git/config`) reach the OWNER gate. `mandatum doctor` reports
+  the lock. A review with fresh context found thirteen defects in the first version of
+  this release; all are fixed and each is pinned by a test.
+- **Push options.** `git push -o ci.skip origin main:main` no longer reads `ci.skip` as the
+  remote, in the gate's question as in the lock.
 - **A hole closed.** A heredoc piped into a shell (`cat <<'EOF' | sh`) was not checked:
   removing the heredoc also removed the rest of its opening line, `| sh` included. Its
   commands are now classified like any shell input.
@@ -20,16 +27,21 @@ game, two outside reviews, and the cost measurement.
   (`python3 - <<'EOF'`) is no longer also read as shell input for a shell elsewhere on
   the line; that misreading turned a `/**` comment into the path `/`. Inline code that
   only reads a control file (`python3 -c "...json.load(open('.mandatum/config.json'))"`)
-  is a read; code with any write, move, delete or subprocess call still asks.
+  is a read. Only code built from a short list of known reads counts (`open()` with at
+  most a read mode and an encoding, `json.load`, `.read()`, `print`, `readFileSync`, and
+  variables it assigns); anything else asks, as before.
 - **Records keep personal data out.** `handoff`, `journal`, `decision` and `amend` refuse
   text holding an e-mail address, a home or temporary path, or a secret, since the
-  records are published with the project (`--allow-personal` overrides). Paths in a
-  `--check` result are shortened to `~/` and `<tmp>`. A handoff note that starts with a
+  records are published with the project (`--allow-personal` overrides). In a `--check`
+  result, paths are shortened to `~/` and `<tmp>`, and addresses and secrets are replaced
+  by `<redacted>`. A handoff note that starts with a
   date no longer shows the date twice.
 - **Charter amendments without hand edits.** `mandatum amend "<old>" "<new>" "<why>"`
   records an exact proposed edit of the approved charter; the owner applies it with
   `mandatum amend apply <P-id>`, which puts the edit and a dated amendment entry in the
-  charter. Applying is gated (OWNER); proposing is not.
+  charter. Applying is gated (OWNER) and the question shows the exact edit; proposing is
+  not. Once the charter is approved, the proposals file can only change through
+  `mandatum amend`.
 - **JavaScript and TypeScript calls in the code graph.** A call to a function defined at
   the top of the same file, or imported from one by name, becomes an INFERRED `calls`
   edge; comments, strings and method calls are skipped. On the Duskline game repository

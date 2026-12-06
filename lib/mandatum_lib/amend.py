@@ -40,13 +40,37 @@ def _charter(root):
     return state.read(state.path(root, "CHARTER.md"))
 
 
+def _split(text):
+    """(before, amendments section, after): the Amendments section quotes earlier edits,
+    so the text to replace is looked for, and replaced, outside it."""
+    m = re.search(r"^## Amendments[^\n]*\n", text, re.M)
+    if m is None:
+        return text, "", ""
+    nxt = re.search(r"^## ", text[m.end():], re.M)
+    end = m.end() + nxt.start() if nxt else len(text)
+    return text[:m.start()], text[m.start():end], text[end:]
+
+
+def _count(text, old):
+    before, _, after = _split(text)
+    return before.count(old) + after.count(old)
+
+
+def describe(root, pid):
+    """One line for the owner's question: what applying the proposal changes."""
+    item = next((i for i in load(root) if i.get("id") == pid), None)
+    if item is None:
+        return ""
+    return "replace `%s` with `%s` (%s)" % (item["old"], item["new"], item["why"])
+
+
 def propose(root, old, new, why):
     """Record a proposal; returns its id. The old text must occur exactly once."""
     text = _charter(root)
-    if not old or text.count(old) != 1:
-        raise ValueError("the text to replace must appear exactly once in CHARTER.md (it "
-                         "appears %d times)" % text.count(old) if old else
-                         "give the exact text to replace")
+    if not old or _count(text, old) != 1:
+        raise ValueError("the text to replace must appear exactly once in CHARTER.md outside "
+                         "its Amendments section (it appears %d times)" % _count(text, old)
+                         if old else "give the exact text to replace")
     if old == new:
         raise ValueError("the replacement is the same as the text")
     items = load(root)
@@ -68,10 +92,15 @@ def apply(root, pid):
         raise ValueError("%s is already %s" % (pid, item.get("status")))
     p = state.path(root, "CHARTER.md")
     text = state.read(p)
-    if text.count(item["old"]) != 1:
+    if _count(text, item["old"]) != 1:
         raise ValueError("the charter changed since %s was proposed: its text no longer "
                          "appears exactly once" % pid)
-    text = text.replace(item["old"], item["new"])
+    before, section, after = _split(text)
+    if item["old"] in before:
+        before = before.replace(item["old"], item["new"])
+    else:
+        after = after.replace(item["old"], item["new"])
+    text = before + section + after
     nums = [int(n) for n in re.findall(r"\*\*A-(\d+)\b", text)]
     aid = "A-%d" % ((max(nums) + 1) if nums else 1)
     entry = "**%s (%s, applied by the owner from proposal %s).** %s Replaced `%s` with `%s`." % (

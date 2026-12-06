@@ -145,11 +145,45 @@ class Finding:
                 "verdict": self.verdict}
 
 
-# Ways to slip past the git pre-push lock: drop the variable Claude Code sets, or point
-# git at another hooks directory.
-LOCK_OFF = re.compile(r"\bunset\s+(?:-v\s+)?(?:\w+\s+)*CLAUDECODE\b|\benv\b[^|;&\n]*\s-u\s*CLAUDECODE\b|"
-                      r"\benv\b[^|;&\n]*\s--unset[= ]CLAUDECODE\b|\bCLAUDECODE=(?:\s|$|''|\"\")|"
-                      r"core\.hooksPath|\bhooksPath\s*=|--no-verify\b[^|;&\n]*\bpush\b")
+def _lock_off(seg, cmd, args):
+    """True when a part of a command switches off the git push lock: it drops the variable
+    Claude Code sets (`unset`, `env -i`, `env -u`, `export -n`, an empty assignment) or
+    points git at another hooks directory. Judged on the words of the part, so a message
+    that only mentions these does not count."""
+    toks = list(seg)
+    for t in toks:
+        if t == "CLAUDECODE=" or (t.upper().startswith("GIT_CONFIG") and
+                                  "hookspath" in t.casefold()):
+            return True
+    for i, t in enumerate(toks):
+        if os.path.basename(t) != "env" or not (i == 0 or toks[i - 1] in WRAPPERS or
+                                                re.match(r"^[A-Za-z_]\w*=", toks[i - 1])):
+            continue
+        rest = toks[i + 1:]
+        for j, a in enumerate(rest):
+            if a in ("-i", "--ignore-environment", "-") or a in ("-uCLAUDECODE",
+                                                                 "--unset=CLAUDECODE"):
+                return True
+            if a in ("-u", "--unset") and j + 1 < len(rest) and rest[j + 1] == "CLAUDECODE":
+                return True
+            if not a.startswith("-") and "=" not in a and (j == 0 or rest[j - 1] not in
+                                                           ("-u", "--unset", "-C", "-S")):
+                break
+    if cmd == "unset" and "CLAUDECODE" in args:
+        return True
+    if cmd == "export" and "-n" in args and "CLAUDECODE" in args:
+        return True
+    if cmd == "git":
+        for i, a in enumerate(args[:-1]):
+            if a == "-c" and args[i + 1].casefold().split("=")[0] == "core.hookspath":
+                return True
+        sub, rest = _git_sub(args)
+        if sub == "config" and any(a.casefold().split("=")[0] == "core.hookspath"
+                                   for a in rest) and not any(
+                f in rest for f in ("--get", "--get-all", "--get-regexp", "-l", "--list",
+                                    "--unset", "--unset-all", "--show-origin")):
+            return True
+    return False
 
 _HEREDOC_CACHE = {}
 
@@ -221,25 +255,25 @@ def heredoc_owners(command):
 
 
 _OPEN_CALL = re.compile(r"\bopen\s*\(")
-_READ_MODES = {"r", "rb", "rt", "br", "tr", "rU"}
-# Calls that write, move, delete or run something. Inline code with none of them, and
-# no open() in a writing mode, only reads.
-_CODE_WRITES = re.compile(
-    r"\.write\w*\s*\(|\bwrite_(?:text|bytes)\b|\b(?:json|pickle|yaml|toml)\.dump\b|\bshutil\b|"
-    r"\bos\.(?:remove|unlink|rename|replace|rmdir|removedirs|makedirs|mkdir|chmod|chown|"
-    r"system|popen|exec\w*|spawn\w*|truncate|link|symlink)\b|\bsubprocess\b|"
-    r"\.(?:unlink|rename|replace|touch|mkdir|rmdir|chmod|symlink_to|hardlink_to)\s*\(|"
-    r"\b(?:writeFile|appendFile|createWriteStream|rm|rmSync|rmdir|unlinkSync|renameSync|"
-    r"copyFile\w*|cpSync|truncate\w*|chmod\w*|symlink\w*)\b|\bchild_process\b|"
-    r"\b(?:exec|execSync|spawn|spawnSync|system|eval)\s*\(|\bFile\.(?:write|open|delete)\b|"
-    r"\bfile=|`|\bunlink\b|\brename\b|\bsysopen\b|\bprint\s+\{|>")
+_READ_MODES = {"r", "rb", "rt", "br", "tr"}
+_STRING = re.compile(r"'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"")
+# Every word in inline code that only reads must be one of these, or a variable the code
+# assigns at the start of a statement. Anything else (os, Path, mode=, file=, write,
+# appendFileSync, a module import) means the code is not known to only read.
+_READ_WORDS = {
+    "import", "json", "print", "open", "load", "loads", "read", "readlines", "get", "len",
+    "sorted", "list", "dict", "str", "int", "float", "keys", "items", "values", "encoding",
+    "for", "in", "if", "else", "and", "or", "not", "is", "None", "True", "False",
+    "console", "log", "require", "readFileSync", "JSON", "parse", "stringify",
+}
 
 
 def code_only_reads(code):
-    """True when inline code (a `python -c` string, a script fed by heredoc) can only
-    read: no call that writes, moves, deletes or runs something, and every open() takes
-    no mode or a literal read mode. Anything unclear counts as a write."""
-    if _CODE_WRITES.search(code):
+    """True only when inline code (a `python -c` string, a script fed by heredoc) is made
+    of plain reads: every word is a known read (`open`, `json.load`, `.read()`, `print`,
+    `readFileSync`, ...) or a variable it assigns, and every open() takes at most a literal
+    read mode and an encoding. This is an allowlist: anything it does not know asks."""
+    if re.search(r"[`<>|&@\\$]", _STRING.sub("S", code)):
         return False
     for m in _OPEN_CALL.finditer(code):
         depth, i, args = 1, m.end(), []
@@ -257,17 +291,19 @@ def code_only_reads(code):
         if depth:
             return False
         args.append(code[start:i - 1])
-        rest = [a.strip() for a in args[1:] if a.strip()]
-        if not rest:
-            continue
-        mode = rest[0]
-        if "=" in mode and not mode.startswith("mode"):
-            continue  # a keyword such as encoding= with the mode left at "r"
-        mode = mode.split("=", 1)[-1].strip()
-        if len(mode) >= 2 and mode[0] == mode[-1] and mode[0] in "'\"" and \
-                mode[1:-1] in _READ_MODES:
-            continue
-        return False
+        for n, a in enumerate(a.strip() for a in args[1:] if a.strip()):
+            lit = a[1:-1] if len(a) >= 2 and a[0] == a[-1] and a[0] in "'\"" else None
+            if n == 0 and lit in _READ_MODES:
+                continue
+            if re.match(r"^encoding\s*=\s*(['\"])[\w-]+\1$", a):
+                continue
+            return False
+    bare = _STRING.sub(" S ", code)
+    assigned = set(re.findall(r"(?:^|[;\n])\s*([A-Za-z_]\w*)\s*=(?!=)", bare))
+    assigned |= set(re.findall(r"\bfor\s+([A-Za-z_]\w*)\s+in\b", bare))
+    for word in re.findall(r"[A-Za-z_]\w*", bare):
+        if word != "S" and word not in _READ_WORDS and word not in assigned:
+            return False
     return True
 
 
@@ -524,12 +560,37 @@ def _positional(args):
     return [a for a in args if not a.startswith("-") and not _is_operator(a)]
 
 
+# `git push` options that take a value in the next word: the value is not the remote.
+PUSH_VALUED = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
+
+
+def push_positional(rest):
+    """The remote and refspecs of a `git push`, skipping the values of options that take
+    one (`-o ci.skip`). `--repo=x` or `--repo x` names the remote."""
+    out, repo, i = [], None, 0
+    while i < len(rest):
+        a = rest[i]
+        if a in PUSH_VALUED:
+            if a == "--repo" and i + 1 < len(rest):
+                repo = rest[i + 1]
+            i += 2
+            continue
+        if a.startswith("--repo="):
+            repo = a.split("=", 1)[1]
+        elif not a.startswith("-") and not _is_operator(a):
+            out.append(a)
+        i += 1
+    if repo is not None:
+        out.insert(0, repo)
+    return out
+
+
 def _check_git(args, cfg, ctx):
     sub, rest = _git_sub(args)
     found = []
     if sub == "push":
         flags = [a for a in rest if a.startswith("-")]
-        pos = _positional(rest)
+        pos = push_positional(rest)
         refspecs = pos[1:]
         if ctx["looped"]:
             found.append(Finding("PUBLIC", "push-in-loop",
@@ -1218,6 +1279,7 @@ def _relation(full, root, entries):
 CONTROL_FILES = (".mandatum/grants.json", ".mandatum/config.json")
 CONTROL_MENTION = re.compile(r"\.mandatum/(?:grants|config)\.json", re.I)
 CHARTER = ".mandatum/CHARTER.md"
+AMENDMENTS = ".mandatum/sheets/amendments.json"
 
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -1235,7 +1297,8 @@ def hook_control(full, root):
         pass
     for f in cands:
         low = f.casefold()
-        if re.search(r"/\.git/hooks(/pre-push)?/?$", low) or "mandatum-push-tickets" in low:
+        if re.search(r"/\.git/hooks(/pre-push)?/?$", low) or "mandatum-push-ticket" in low or \
+                low.endswith("/.git/config"):
             return "is part of the git push lock, which refuses pushes the gate did not see"
         for base in (os.path.join(root, ".claude"), home):
             if any(low == os.path.join(base, n).casefold() for n in SETTINGS_NAMES) or \
@@ -1258,7 +1321,7 @@ def charter_approved(root):
 
 def protected_paths(root):
     """Control files that only the owner changes, relative to the project root."""
-    return list(CONTROL_FILES) + ([CHARTER] if charter_approved(root) else [])
+    return list(CONTROL_FILES) + ([CHARTER, AMENDMENTS] if charter_approved(root) else [])
 
 
 def classify_write(path, root, cfg, cwd=None):
@@ -1289,6 +1352,10 @@ def classify_write(path, root, cfg, cwd=None):
     why = hook_control(_full(path, cwd or root), root)
     if why:
         found.append(Finding("OWNER", "hook-control", "`%s` %s" % (path, why)))
+    if low == AMENDMENTS.casefold() and charter_approved(root):
+        found.append(Finding("OWNER", "control-file",
+                             "`%s` holds the charter amendments waiting for the owner; "
+                             "`mandatum amend` adds a proposal" % AMENDMENTS))
     if low == CHARTER.casefold() and charter_approved(root):
         found.append(Finding("OWNER", "charter-edit",
                              "the charter is approved. It changes only by a dated amendment "
@@ -1607,7 +1674,9 @@ def _check_paths(seg, cmd, args, root, cfg, here):
                                      "project's own record" % rec))
         how, g, rel = _relation_any(full, root, control)
         if how == "hit" and (ckind != "name" or not read_only):
-            what = "is the approved charter" if g == CHARTER else "controls the gates"
+            what = {CHARTER: "is the approved charter",
+                    AMENDMENTS: "holds the charter amendments waiting for the owner"}.get(
+                g, "controls the gates")
             found.append(Finding("OWNER", "control-file",
                                  "the command can change `%s`, which %s" % (rel, what)))
         elif how == "above" and ckind == "move":
@@ -1798,16 +1867,22 @@ def classify_command(command, root, cfg, cwd=None, _depth=0):
         if cmd == "mandatum" and _positional(args)[:2] in (["grant", "add"], ["grant", "revoke"]):
             found.append(Finding("OWNER", "grant", "changes the standing approvals for a gate"))
         if cmd == "mandatum" and _positional(args)[:2] == ["amend", "apply"]:
+            what = ""
+            try:
+                from . import amend
+                what = amend.describe(root, (_positional(args)[2:] or [""])[0])
+            except Exception:
+                pass
             found.append(Finding("OWNER", "charter-amend",
-                                 "applies an amendment to the approved charter"))
+                                 "applies an amendment to the approved charter%s"
+                                 % (": " + what if what else "")))
+        if _lock_off(seg, cmd, args):
+            found.append(Finding("OWNER", "push-lock-off",
+                                 "the command switches off the git push lock (it drops "
+                                 "CLAUDECODE or points git at other hooks)"))
         found += _check_publish(cmd, args)
         found += _check_destructive(cmd, args, raw, cfg, here, root)
         found += _check_paths(seg, cmd, args, root, cfg, here)
-    if LOCK_OFF.search(command) and not re.search(r"\bgit\s+config\s+(?:--get\b|--get-all\b|"
-                                                   r"-l\b|--list\b)", command):
-        found.append(Finding("OWNER", "push-lock-off",
-                             "the command switches off the git push lock (it unsets "
-                             "CLAUDECODE or points git at other hooks)"))
     if KILL_BY_LOOKUP.search(command):
         found.append(Finding("DESTRUCTIVE", "kill-by-name",
                              "kills whatever a process search returns, which can hit processes "

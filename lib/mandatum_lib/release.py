@@ -14,7 +14,7 @@ EMAIL_OK = re.compile(r"(noreply|no-reply|example\.(com|org|net)|@users\.noreply
                       r"@\d+x\.(png|jpg|webp)|\.(png|jpg|svg|webp|gif)$)", re.I)
 HOME = re.compile(r"(/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|[A-Za-z]:\\\\?Users\\\\?[A-Za-z0-9._-]+)")
 HOME_OK = re.compile(r"/(Users|home)/(me|you|user|username|name|runner|ubuntu|shared|<[^>]+>|\$\w+)/", re.I)
-TEMP = re.compile(r"(?:/private)?/(?:tmp|var/folders)/[^\s'\"`)\]]+")
+TEMP = re.compile(r"(?<![\w./:~-])(?:/private)?/(?:tmp|var/folders)/[^\s'\"`)\]]+")
 
 
 def personal_data(text):
@@ -36,10 +36,15 @@ def personal_data(text):
 
 
 def scrub_paths(text):
-    """The text with home and temporary paths shortened, for evidence that is recorded
-    as it was produced (a check's last line)."""
+    """The text with home and temporary paths shortened, and e-mail addresses and secrets
+    replaced by `<redacted>`, for evidence that is recorded as it was produced (a check's
+    command and last line)."""
     text = HOME.sub(lambda m: m.group(0) if HOME_OK.search(m.group(0)) else "~/", text)
-    return TEMP.sub("<tmp>", text)
+    text = TEMP.sub("<tmp>", text)
+    text = EMAIL.sub(lambda m: m.group(0) if EMAIL_OK.search(m.group(0)) else "<redacted>", text)
+    for _, rx in SECRETS:
+        text = rx.sub("<redacted>", text)
+    return text
 
 
 SECRETS = [
