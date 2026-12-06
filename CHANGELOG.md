@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-06)
 
 Improvements found by running Mandatum for real: twelve recorded sessions building a
 game, two outside reviews, and the cost measurement.
